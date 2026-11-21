@@ -29,7 +29,7 @@ filament, unsaved: save the project to keep them, or undo.
   through that surface, so it always fits back on.
 - **Touching colors** (a tower painted half red, half blue) come off the base as one piece
   and are split between the colors.
-- **Separately modelled bodies painted all over** (a stripe made as a slab pushed through a
+- **Separately modeled bodies painted all over** (a stripe made as a slab pushed through a
   bar) are taken as their color's part as they are.
 - **Sloppy paint is fine.** Paint that spills over an edge, or stops short of it, by up to
   0.5 mm snaps to the edge. Slivers the brush missed and stray specks are cleaned up.
