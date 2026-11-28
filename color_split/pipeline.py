@@ -2,18 +2,27 @@
 """Split one painted object of a 3MF into inlay STLs and a pocketed base STL."""
 from __future__ import annotations
 
+import logging
 import re
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
 
-from . import basepaint, paint, paintfix, project3mf, solids, surface, threemf
+from . import basepaint, memguard, paint, paintfix, project3mf, solids, surface, threemf
 from .solids import Cancelled, ExportError
 from .stl import write_stl
 
 __all__ = ["Cancelled", "ExportError", "Scan", "Summary", "run", "scan"]
+
+log = logging.getLogger("color_split")
+
+
+def _memory() -> str:
+    used = memguard.used()
+    return "unknown" if used is None else memguard.gb(used)
 
 
 @dataclass
@@ -85,8 +94,14 @@ def run(threemf_path, index: int, out_dir,
     if not lo <= surface_thickness <= hi:
         raise ValueError(f"surface paint thickness must be between {lo} and {hi} mm")
     total = 4
+    started = last = time.perf_counter()
 
     def step(n: int, message: str) -> None:
+        nonlocal last
+        now = time.perf_counter()
+        log.info("step %d/%d %s (previous step %.1f s, %.1f s in all, process memory %s)",
+                 n, total, message, now - last, now - started, _memory())
+        last = now
         if not progress(n, total, message):
             raise Cancelled()
 
@@ -96,6 +111,10 @@ def run(threemf_path, index: int, out_dir,
     step(1, "decoding paint")
     leaves, states, islands = _decoded(obj)
     summary.base, summary.shares = obj.extruder, surface_shares(leaves, states)
+    log.info("object %r: %d triangles (%d painted), %d paint leaves, filaments painted %s "
+             "(base %d), surface paint %s %g mm", obj.name, len(obj.F),
+             sum(1 for c in obj.codes if c), len(leaves), sorted(summary.shares), obj.extruder,
+             surface_mode, surface_thickness)
     repairs: list[str] = []
     solid = solids.object_manifold(obj.V, obj.F, repairs)
     step(2, "building parts")
@@ -196,4 +215,6 @@ def run(threemf_path, index: int, out_dir,
     beside = (float(np.ptp(allV[:, 0])) + 10.0, 0.0, 0.0)
     summary.project = project3mf.write_project(project, f"{obj.name} (split)", parts,
                                                baked=True, offset=beside)
+    log.info("split done in %.1f s: %s (process memory %s)", time.perf_counter() - started,
+             ", ".join(f"{name} {n} piece(s)" for name, n in summary.pieces.items()), _memory())
     return summary

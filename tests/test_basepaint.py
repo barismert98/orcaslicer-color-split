@@ -85,6 +85,42 @@ def test_conform_fans_t_junctions_and_keeps_area():
     assert len(a) >= 5  # interior edges all shared
 
 
+def sliver_leaves(height=9e-8):
+    """A paint leaf flattened onto its long edge (its apex 1e-7 mm off the edge's midpoint), with
+    a T-junction at that midpoint from the leaves on the other side."""
+    a, b, m = np.array([0.0, 0, 0]), np.array([0.0856, 0, 0]), np.array([0.0428, 0, 0])
+    apex, far = m + [0, height, 0], m + [0, -0.05, 0]
+    sliver = np.array([[a, b, apex]])
+    below = np.array([[a, m, far][::-1], [m, b, far][::-1]])  # the other side, split at m
+    return np.concatenate([sliver, below])
+
+
+def test_conform_settles_on_a_sliver_next_to_a_t_junction():
+    # its fan centre welds onto the T-junction: the edge between them used to be split forever,
+    # doubling the triangles every pass until memory ran out
+    leaves = sliver_leaves()
+    V, F, parent = features.conform(leaves)
+    assert len(F) < 10
+    assert ((F[:, 0] != F[:, 1]) & (F[:, 1] != F[:, 2]) & (F[:, 0] != F[:, 2])).all()
+    area = 0.5 * np.linalg.norm(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]), axis=1)
+    whole = 0.5 * np.linalg.norm(np.cross(leaves[:, 1] - leaves[:, 0], leaves[:, 2] - leaves[:, 0]), axis=1)
+    assert area.sum() == pytest.approx(whole.sum(), abs=1e-8)
+
+
+def test_conform_keeps_a_thin_but_real_sliver():
+    # 1e-5 mm thick is above the weld: it is fanned like any other leaf and keeps its area
+    leaves = sliver_leaves(1e-5)
+    V, F, parent = features.conform(leaves)
+    area = 0.5 * np.linalg.norm(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]), axis=1)
+    assert area[parent == 0].sum() == pytest.approx(0.5 * 0.0856 * 1e-5, rel=1e-6)
+
+
+def test_conform_runaway_is_stopped(monkeypatch):
+    monkeypatch.setattr(features, "MAX_CONFORM_PASSES", 1)
+    with pytest.raises(features.MeshTooComplexError):
+        features.conform(grid_leaves(4))
+
+
 def test_conform_memory_stays_flat():
     leaves = grid_leaves(150)  # 111 thousand leaves, a third of them fanned
     tracemalloc.start()

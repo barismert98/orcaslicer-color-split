@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+- Fix: prevent a paint subdivision edge shorter than the weld tolerance from being split
+  indefinitely around a T-junction, which could exhaust system memory while building parts.
+- Stop safely when paint mesh preparation exceeds its memory budget or does not settle, and
+  report out-of-memory failures clearly.
+- Reduce cut-surface rasterization memory use and add split timing, memory, mesh, and filament
+  diagnostics to the plugin log.
+
 ## 1.3.1 (2026-11-10)
 Published on Orca Cloud (review: Low risk) and on GitHub as release v1.3.1.
 
