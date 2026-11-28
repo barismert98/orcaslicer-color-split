@@ -27,6 +27,8 @@ import manifold3d
 import numpy as np
 from scipy.spatial import cKDTree
 
+from . import memguard
+
 SHARP_DEG = 45.0  # a border turning at least this much is an edge to cut along
 WINDOW = 1.0  # mm around a border point over which its angle is measured
 SPILL = 0.5  # mm; paint this close to a sharp edge is snapped to it
@@ -38,6 +40,16 @@ BAND = 3.0  # mm of base surface around the border that shapes the cap
 MIN_FEATURE_VOLUME = 0.5  # mm^3 a feature must enclose with its cap
 _WELD = 1e-6
 _CELL = 0.1  # mm grid of the cap surface
+MAX_CONFORM_PASSES = 64  # each pass halves an edge: 2^64 is far past any paint subdivision
+MAX_CONFORM_BATCH = 20_000_000  # triangles still to weld in one pass (~1.5 GB of corners)
+_RASTER_CHUNK = 2_000_000  # grid nodes per chunk when rasterizing a cap's base surface
+
+
+class MeshTooComplexError(ValueError):
+    """The painted mesh would need more memory than is safe to prepare it for cutting.
+
+    A ValueError, so both the tab and the dialog report it (the dialog takes a RuntimeError
+    for OrcaSlicer closing and stays silent)."""
 
 
 # --- mesh helpers -----------------------------------------------------------------------
@@ -59,10 +71,23 @@ def conform(corners: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     known = np.unique(hashed(corners.reshape(-1, 3)))
     batch, bp = corners, np.arange(len(corners))
     out, out_parent = [], []
+    passes = 0
     while len(batch):
+        passes += 1
+        if passes > MAX_CONFORM_PASSES or len(batch) > max(MAX_CONFORM_BATCH, len(corners)):
+            # each pass halves the edges it splits, so a real T-junction is resolved long before
+            # this; growth past it is a runaway, stopped before it can take all memory
+            raise MeshTooComplexError(
+                f"welding the paint subdivision did not settle ({passes} passes, "
+                f"{len(batch):,} triangles pending)")
         mids = 0.5 * (batch + batch[:, [1, 2, 0]])
         h = hashed(mids.reshape(-1, 3))
         hit = (known[np.minimum(np.searchsorted(known, h), len(known) - 1)] == h).reshape(-1, 3)
+        # A midpoint that welds onto its own edge's end is no T-junction: the edge is shorter
+        # than _WELD (the centroid of a sliver fanned next to the midpoint of its long edge).
+        # Splitting it again would make the same edge forever, doubling the triangles each pass.
+        ends = hashed(batch.reshape(-1, 3)).reshape(-1, 3)
+        hit &= (h.reshape(-1, 3) != ends) & (h.reshape(-1, 3) != ends[:, [1, 2, 0]])
         plain = ~hit.any(axis=1)
         out.append(batch[plain])
         out_parent.append(bp[plain])
@@ -75,6 +100,8 @@ def conform(corners: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         present = np.c_[always, flags[:, 0], always, flags[:, 1], always, flags[:, 2]]
         count = present.sum(axis=1)
         first = np.cumsum(count) - count
+        # the next batch and its temporaries: corners, midpoints and hashes per fan triangle
+        memguard.ensure(int(count.sum()) * 3 * 72, "preparing the painted mesh")
         owner = np.repeat(np.arange(len(tri)), count)
         following = np.arange(len(owner)) + 1
         following[first + count - 1] = first
@@ -94,7 +121,16 @@ def conform(corners: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         inverse = inverse.reshape(-1)
         V = np.zeros((len(uniq), 3))
         V[inverse] = points
-    return V, inverse.reshape(-1, 3), np.concatenate(out_parent) if out_parent else np.zeros(0, int)
+    F = inverse.reshape(-1, 3)
+    parent = np.concatenate(out_parent) if out_parent else np.zeros(0, int)
+    # a fan triangle with two corners on one welded point has no area; the other triangles of
+    # its fan already close the surface around that point
+    keep = (F[:, 0] != F[:, 1]) & (F[:, 1] != F[:, 2]) & (F[:, 0] != F[:, 2])
+    if not keep.all():
+        F, parent = F[keep], parent[keep]
+    memguard.log.info("welded %d paint leaves into %d triangles in %d pass(es), %d without area "
+                      "dropped", len(corners), len(F), passes, int((~keep).sum()))
+    return V, F, parent
 
 
 def components(n: int, a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -303,8 +339,16 @@ def _raster_heights(tris: np.ndarray, u0: float, v0: float, cell: float, nu: int
     count = cu * cv
     if not count.sum():
         return out
-    for chunk in np.array_split(np.arange(len(tris)), max(1, int(count.sum() // 2_000_000) + 1)):
+    height = tris[:, :, 2]
+    # chunks of about _RASTER_CHUNK grid nodes each (not of equal triangle counts: a few large
+    # triangles would make one chunk as big as all of them)
+    cut = np.searchsorted(np.cumsum(count), np.arange(1, int(count.sum() // _RASTER_CHUNK) + 1)
+                          * _RASTER_CHUNK, side="right")
+    for chunk in np.split(np.arange(len(tris)), np.unique(cut[(cut > 0) & (cut < len(tris))])):
         c = count[chunk]
+        if not c.sum():
+            continue
+        memguard.ensure(int(c.sum()) * 120, "shaping a cut surface")  # ~15 float64 per node
         owner = np.repeat(chunk, c)
         j = np.arange(owner.size) - np.repeat(np.cumsum(c) - c, c)
         i_u = lo[owner, 0] + j // cv[owner]
@@ -313,8 +357,8 @@ def _raster_heights(tris: np.ndarray, u0: float, v0: float, cell: float, nu: int
         a = (p[:, 0] * e2[owner, 1] - p[:, 1] * e2[owner, 0]) / det[owner]
         b = (e1[owner, 0] * p[:, 1] - e1[owner, 1] * p[:, 0]) / det[owner]
         hit = (a >= -1e-9) & (b >= -1e-9) & (a + b <= 1 + 1e-9)
-        t = tris[owner[hit]]
-        w = t[:, 0, 2] + a[hit] * (t[:, 1, 2] - t[:, 0, 2]) + b[hit] * (t[:, 2, 2] - t[:, 0, 2])
+        t = height[owner[hit]]  # only the corners' heights: a third of the whole corners
+        w = t[:, 0] + a[hit] * (t[:, 1] - t[:, 0]) + b[hit] * (t[:, 2] - t[:, 0])
         np.maximum.at(out, i_u[hit] * nv + i_v[hit], w)
     return out
 

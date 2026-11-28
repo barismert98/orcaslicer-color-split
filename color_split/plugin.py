@@ -197,7 +197,13 @@ def _failure(exc: BaseException) -> str:
                 "and try again.")
     if isinstance(exc, (ThreeMFError, ValueError, OSError)):
         return f"Split failed: {exc}"
+    if isinstance(exc, MemoryError):
+        return _OUT_OF_MEMORY
     return f"Split failed: {type(exc).__name__}: {exc}"
+
+
+_OUT_OF_MEMORY = ("Split failed: the system ran out of memory; nothing was written. The log in "
+                  "the plugin's storage folder says at which step.")
 
 
 class SplitPaintedPart(orca.script.ScriptPluginCapabilityBase):
@@ -270,7 +276,7 @@ class SplitPaintedPart(orca.script.ScriptPluginCapabilityBase):
         except Exception as exc:  # noqa: BLE001 - never let the job thread die silently
             log.exception("split failed")
             try:
-                orca.host.ui.message(f"Split failed: {type(exc).__name__}: {exc}", TITLE, icon="error")
+                orca.host.ui.message(_failure(exc), TITLE, icon="error")
             except RuntimeError:
                 pass
             return
