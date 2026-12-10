@@ -24,6 +24,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--split-joints", action="store_true",
                         help="take buried round parts (ball joints) out whole, cutting the base "
                              "through them")
+    parser.add_argument("--dowels", choices=(pipeline.DOWELS_OFF, *pipeline.dowels.FITS_MM),
+                        default="normal", help="how tightly the dowels sit in their holes, or "
+                                               "off for parts without dowel holes")
+    parser.add_argument("--keep-orientation", action="store_true",
+                        help="leave the color parts in the project as they stand on the model "
+                             "instead of laying them flat on the bed")
     args = parser.parse_args(argv)
     try:
         if args.list:
@@ -32,14 +38,15 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         out = args.out or args.file.with_suffix("").parent / f"{args.file.stem}_split"
         summary = pipeline.run(args.file, args.object, out, split_joints=args.split_joints,
-                               surface_mode=args.surface, surface_thickness=args.thickness)
+                               surface_mode=args.surface, surface_thickness=args.thickness,
+                               dowel_fit=args.dowels, lay_flat=not args.keep_orientation)
     except (threemf.ThreeMFError, NotManifoldError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     for path in summary.files:
         print(f"{path}  {summary.volumes[path.name]:.1f} mm^3")
     if summary.project is not None:
-        print(f"{summary.project}  (all parts as one object: File > Import in OrcaSlicer)")
+        print(f"{summary.project}  (each part its own object: File > Import in OrcaSlicer)")
     for warning in summary.warnings:
         print(f"warning: {warning}")
     return 0

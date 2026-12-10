@@ -1,12 +1,17 @@
 #!/usr/bin/env python
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Build release/Color_Split-<version>_any.whl with LF line endings in its METADATA.
+"""Build Color_Split-<version>_any.whl with LF line endings in its METADATA.
+
+    build_wheel.py [--outdir DIR]
 
 OrcaSlicer's METADATA parser keeps a trailing CR, which would end up in the installed plugin's
-name and version; on Windows the build writes CRLF.
+name and version; on Windows the build writes CRLF. So every wheel that reaches OrcaSlicer is
+built here, never with a bare `python -m build`: into release/ for a release, or with
+`--outdir dist` for a wheel to try or install before one.
 """
 from __future__ import annotations
 
+import argparse
 import base64
 import hashlib
 import subprocess
@@ -15,6 +20,8 @@ import tempfile
 import tomllib
 import zipfile
 from pathlib import Path
+
+RELEASE_FOLDER = "release"
 
 
 def _hash(data: bytes) -> str:
@@ -39,14 +46,22 @@ def normalize_wheel(source: Path, target: Path) -> None:
             z.writestr(name, data)
 
 
-def main() -> int:
-    root = Path(__file__).resolve().parent.parent
+def build(root: Path, outdir: Path) -> Path:
+    """Build the project at ``root`` and return its normalized wheel in ``outdir``."""
     version = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    target = outdir / f"Color_Split-{version}_any.whl"
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run([sys.executable, "-m", "build", "--wheel", "--outdir", tmp], cwd=root, check=True)
-        target = root / "release" / f"Color_Split-{version}_any.whl"
         normalize_wheel(next(Path(tmp).glob("*.whl")), target)
-    print(target)
+    return target
+
+
+def main() -> int:
+    root = Path(__file__).resolve().parent.parent
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--outdir", type=Path, default=root / RELEASE_FOLDER,
+                        help="folder for the wheel (default: release)")
+    print(build(root, parser.parse_args().outdir.resolve()))
     return 0
 
 

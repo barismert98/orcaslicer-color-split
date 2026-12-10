@@ -51,14 +51,14 @@ def replies(project: Path, index: int, tmp: Path) -> dict:
     send = lambda m: page.on_message(json.dumps(m))
     send({"type": "refresh"}); objs = state.page_posts[-1]
     send({"type": "scan", "index": index, "seq": 1}); colours = state.page_posts[-1]
-    assert colours["type"] == "colours", colours
+    assert colours["type"] == "colors", colours
     state.page_posts.clear()
     send({"type": "split", "index": index, "add_to_plate": True}); posts = list(state.page_posts)
     assert posts[-1]["type"] == "done", posts[-1]
     progress = [p for p in posts if p["type"] == "progress"]
     send({"type": "split", "index": index, "add_to_plate": False}); off = state.page_posts[-1]
     assert off["type"] == "done", off
-    return {"html": html, "objects": objs, "colours": colours, "progress": progress,
+    return {"html": html, "objects": objs, "colors": colours, "progress": progress,
             "done": posts[-1], "done_off": off}
 
 
@@ -67,16 +67,16 @@ def page(data: dict, theme: str, stage: str) -> str:
     css = (f":root{{--orca-font:'Segoe UI',sans-serif;--orca-bg:{t['bg']};--orca-fg:{t['fg']};"
            f"--orca-muted:{t['muted']};--orca-accent:#00897b;--orca-accent-fg:#fff;"
            f"--orca-border:{t['border']}}}")
-    steps = {"ready": ["objects", "colours"], "busy": ["objects", "colours", "progress"],
-             "done": ["objects", "colours", "done"],
-             "notadded": ["objects", "colours", "done_off"]}[stage]
+    steps = {"ready": ["objects", "colors"], "busy": ["objects", "colors", "progress"],
+             "done": ["objects", "colors", "done"],
+             "notadded": ["objects", "colors", "done_off"]}[stage]
     bridge = """<script>
     const DATA = %s, STEPS = %s; let handler = null;
     window.orca = {onMessage: f => handler = f, postMessage: m => {
       if (m.type === 'scan') { window.lastSeq = m.seq; } }};
     window.addEventListener('load', () => {
       for (const s of STEPS) {
-        if (s === 'colours') handler({...DATA.colours, seq: window.lastSeq});
+        if (s === 'colors') handler({...DATA.colors, seq: window.lastSeq});
         else if (s === 'progress') { document.getElementById('go').click(); handler(DATA.progress[2]); }
         else handler(DATA[s]);
       }

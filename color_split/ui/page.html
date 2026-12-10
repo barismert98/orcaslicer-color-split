@@ -77,6 +77,11 @@ select:disabled,input:disabled{opacity:.55}
 .steps b{font-weight:600}
 .path{font-size:12px;color:var(--muted);overflow-wrap:anywhere;margin-bottom:8px}
 .alert{padding:8px 10px;margin-bottom:10px;border-left:3px solid #d9403a;background:rgba(217,64,58,.12);border-radius:0 4px 4px 0;overflow-wrap:anywhere}
+.advice{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+.advice h2{margin-bottom:2px}
+.sug{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:center;padding:8px 0}
+.sug .why{grid-column:1;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.sug button{grid-column:2;grid-row:1 / span 2;height:32px;padding:0 14px}
 .pbar{height:8px;border-radius:4px;background:var(--track);margin:8px 0 2px;overflow:hidden}
 .pbar i{display:block;height:100%;background:var(--accent)}
 
@@ -173,6 +178,10 @@ button:disabled{opacity:.45;cursor:default}
      <div class="unit"><input id="thick" type="number" step="0.1" min="0.2" max="5" value="0.6" disabled><span>mm</span></div></div>
     <div class="line"><div><label for="joints"><b>Take out buried parts whole</b></label><small>A ball sunk past its middle comes out whole; the base is cut through it.</small></div>
      <span class="tg"><input type="checkbox" id="joints"><span></span></span></div>
+    <div class="line"><div><label for="dowels"><b>Dowel joints</b></label><small>Matching holes where a color part sits on the base, and 3 mm dowels to press in.</small></div>
+     <select id="dowels" style="width:104px;flex:none"><option value="off">Off</option><option value="snug">Snug</option><option value="normal" selected>Normal</option><option value="loose">Loose</option></select></div>
+    <div class="line"><div><label for="flat"><b>Lay color parts flat</b></label><small>Turns each color part to print on the face that met the base.</small></div>
+     <span class="tg"><input type="checkbox" id="flat" checked><span></span></span></div>
     <div class="line"><div><label for="plate"><b>Add parts to the plate</b></label></div>
      <span class="tg"><input type="checkbox" id="plate" checked><span></span></span></div>
    </div>
@@ -185,7 +194,8 @@ const $ = id => document.getElementById(id);
 const post = m => window.orca.postMessage(m);
 const SCAN_AGAIN_MS = 5000;  // returning to the tab reads the colors again, at most this often
 const S = {busy: false, seq: 0, key: null, ledger: null, reading: false, scanError: "", result: null,
-           progress: null, error: "", lastScan: 0, wantScan: false, force: false, none: false};
+           progress: null, error: "", lastScan: 0, wantScan: false, force: false, none: false,
+           advice: null, applying: false, adviceError: ""};
 
 const mode = () => document.querySelector('input[name="surface"]:checked').value;
 const thick = () => parseFloat($("thick").value);
@@ -202,8 +212,8 @@ const plural = (n, word) => n + " " + word + (n === 1 ? "" : "s");
 function swatchRow(rowName, sub, c, to) {
   const row = el("div", "lrow"), from = el("div", "from");
   const sw = el("span", "sw");
-  if (c.colour) sw.style.background = c.colour;
-  sw.title = c.colour || "Color not known";
+  if (c.color) sw.style.background = c.color;
+  sw.title = c.color || "Color not known";
   const text = el("div", "text");
   text.appendChild(el("div", "name", rowName));
   if (sub) text.appendChild(el("div", "sub2", sub));
@@ -211,7 +221,7 @@ function swatchRow(rowName, sub, c, to) {
   if (c.share !== undefined) {
     const bar = el("div", "bar"), fill = el("i");
     fill.style.width = Math.min(c.share, 100) + "%";
-    if (c.colour) fill.style.background = c.colour;
+    if (c.color) fill.style.background = c.color;
     bar.appendChild(fill);
     const pct = el("div", "pct num");
     pct.appendChild(el("b", null, c.share < 0.05 ? "<0.1%" : c.share.toFixed(1) + "%"));
@@ -243,8 +253,9 @@ function attempt() {
 function renderLedger() {
   const box = $("ledger"), below = $("below");
   box.innerHTML = ""; below.innerHTML = "";
-  $("head-from").textContent = name() ? "Colors found on " + name() : "Colors found";
   const r = S.result;
+  const shown = (r && r.name) || name();  // a result stays about the object that was split
+  $("head-from").textContent = shown ? "Colors found on " + shown : "Colors found";
   if (r) {
     const stayed = r.found.filter(c => c.outcome !== "part").length;
     $("head-to").textContent = plural(r.parts.length, "part") + " written" +
@@ -261,7 +272,7 @@ function renderLedger() {
         ? partCell(part) : toCell("Stayed painted", "No part was written for this filament")));
     }
     for (const p of r.parts.filter(p => !used.has(p)))  // a part on a filament not painted as such
-      box.appendChild(swatchRow(p.label, p.preset, {colour: p.colour}, partCell(p)));
+      box.appendChild(swatchRow(p.label, p.preset, {color: p.color}, partCell(p)));
     renderNotes(below, r.warnings || []);
     return;
   }
@@ -271,10 +282,10 @@ function renderLedger() {
   } else if (S.ledger) {
     const b = S.ledger.base;
     box.appendChild(swatchRow("Base", baseSub(b), b, toCell("Base part", "What is left once the colors are cut away")));
-    for (const c of S.ledger.colours)
+    for (const c of S.ledger.colors)
       box.appendChild(swatchRow("Filament " + c.filament, c.preset, c, toCell("Try to cut out as a part", attempt())));
     const note = el("div", "note");
-    if (S.ledger.colours.length) {
+    if (S.ledger.colors.length) {
       note.appendChild(el("b", null, "Not every color can become a part. "));
       note.append(mode() === "paint"
         ? "Smooth flat paint that encloses no volume, and colors too thin to stand alone, such as a pupil on an eye, stay painted on their neighbor. You will see which ones after the split."
@@ -319,6 +330,14 @@ function stepList(items) {
   }
   return ul;
 }
+// What is left to do once the parts are on the plate. OrcaSlicer centers them on the bed:
+// imported as geometry they lie on the original, opened as a project they replace it.
+function plateSteps(laidFlat) {
+  return [[{b: "Delete the original"}, " if it is still on the plate, so only the parts print. They lie on top of it; the object list shows it."],
+          laidFlat ? [{b: "Slice"}, ", after ", {b: "Arrange"}, " (A) if other objects share the plate."]
+                   : [{b: "Lay each part flat"}, " (Lay on face, F), ", {b: "Arrange"}, " (A), then slice."],
+          [{b: "Save the project"}, " to keep the parts."]];
+}
 function openFolderButton() {
   const b = el("button", "ghost wide", "Open folder");
   b.onclick = () => post({type: "open_folder"});
@@ -341,20 +360,21 @@ function renderNext() {
   const r = S.result;
   if (r && r.added) {
     c.appendChild(el("div", "done", "Added to the plate"));
-    c.appendChild(el("div", null, "Beside the original, as one object, each part on its own filament. Not saved yet."));
-    c.appendChild(stepList([[{b: "Slice"}, " it as it stands, or ", {b: "move the parts apart"}, " first."],
-                            [{b: "Save the project"}, " to keep the parts."]]));
+    c.appendChild(el("div", null, "Each part its own object on its own filament, set out in rows"
+      + (r.laid_flat ? ", color parts laid flat" : "") + ". Not saved yet."));
+    c.appendChild(stepList(plateSteps(r.laid_flat)));
   } else if (r) {
     c.appendChild(el("div", "done", "Parts written, not on the plate"));
     c.appendChild(r.hint && r.hint.length
       ? stepList(r.hint.map(h => [h]))
       : r.project ? stepList([[{b: "File → Import → Import 3MF/STL"}, " (Ctrl+I)"],
-                              ["Choose ", {b: r.project}, " in the output folder. The parts arrive as one object, aligned, each on its own filament."]])
+                              ["Choose ", {b: r.project}, " in the output folder. Each part arrives as its own object, on its own filament."]])
                   : el("div"));
   }
   if (r) {
     c.appendChild(el("div", "path", "Output folder: " + r.folder));
     c.appendChild(openFolderButton());
+    renderAdvice(c);
     return;
   }
   c.appendChild(el("h2", null, "What Split does"));
@@ -362,16 +382,47 @@ function renderNext() {
   const first = mode() === "paint" ? "Tries to cut " + obj + " along its color borders."
     : "Tries to cut " + obj + " along its sharp color borders and turns surface paint into " + (mode() === "raise" ? "raised" : "inlaid") + " parts.";
   ol.appendChild(el("li", null, first));
+  if ($("dowels").value !== "off")
+    ol.appendChild(el("li", null, "Drills matching holes where a color part sits on the base and adds 3 mm dowels to join them."));
   ol.appendChild(el("li", null, "Writes each part to the output folder."));
   ol.appendChild(el("li", null, $("plate").checked
-    ? "Places the parts beside the original as one object, each on its own filament."
+    ? "Adds each part to the plate as its own object, on its own filament"
+      + ($("flat").checked ? ", color parts laid flat." : ".")
+      + " If OrcaSlicer asks how to load them, choose Import geometry only to keep your project."
     : "Leaves them there, for you to import."));
   c.appendChild(ol);
+}
+// Print settings the split makes wrong, each with an Apply that asks yes/no in Orca first.
+function renderAdvice(parent) {
+  const a = S.advice;
+  if (!a || (!a.rows.length && !S.adviceError)) return;
+  const box = el("div", "advice");
+  box.appendChild(el("h2", null, "Print settings"));
+  if (S.adviceError) box.appendChild(el("div", "alert", S.adviceError));
+  a.rows.forEach((row, i) => {
+    const r = el("div", "sug");
+    const what = el("div");
+    what.append(el("b", null, row.label), " " + row.before + " → " + row.after);
+    r.appendChild(what);
+    const b = el("button", "ghost", "Apply");
+    b.id = "apply-" + i;
+    b.disabled = S.applying || S.busy;
+    b.onclick = () => {
+      S.applying = true; S.adviceError = ""; renderNext();
+      post({type: "apply_suggestion", index: i, key: row.key});
+    };
+    r.appendChild(b);
+    r.appendChild(el("div", "why", row.reason));
+    box.appendChild(r);
+  });
+  if (a.rows.length) box.appendChild(el("div", "path", "Changes process preset " + a.preset + "."));
+  parent.appendChild(box);
 }
 function settingsSummary() {
   const m = mode();
   return [m === "paint" ? "Cut" : (m === "raise" ? "Raise " : "Inlay ") + thick() + " mm",
           $("joints").checked ? "buried parts out whole" : "buried parts stay",
+          $("dowels").value === "off" ? "no dowels" : $("dowels").value + " dowels",
           $("plate").checked ? "add to plate" : "keep off the plate"].join(" · ");
 }
 function renderChrome() {
@@ -401,7 +452,25 @@ function scan() {
   S.key = key(); S.reading = true; S.scanError = ""; S.lastScan = Date.now();
   post({type: "scan", index: parseInt($("obj").value, 10), seq: ++S.seq});
 }
-function forget() { S.result = null; S.ledger = null; S.scanError = ""; S.error = ""; showSettings(true); }
+function forget() { S.advice = null; S.adviceError = ""; S.result = null; S.ledger = null; S.scanError = ""; S.error = ""; showSettings(true); }
+// Whether an object on the plate is the one the result `r` split, or one of the parts it gave.
+function fromResult(r, objectName) {
+  if (objectName === r.name) return true;
+  return r.parts.some(p => {
+    const stem = p.file.replace(/\.stl$/i, "");
+    return objectName === stem || objectName.startsWith(stem + "_");
+  });
+}
+// What a fresh object list does to the tab: "clear", "rescan" or "keep". The result card and
+// its print-setting suggestions must survive the parts arriving: OrcaSlicer's 3MF dialog can
+// hold the scene empty for a moment, and opened as a project the parts replace the plate, so
+// the list changes although it still holds nothing but the split object and its parts.
+function objectsAction(s, empty, changed, onlyResultObjects) {
+  if (empty) return s.result ? "keep" : "clear";
+  if (s.busy) return "keep";
+  if (s.force) return "rescan";
+  return changed && !(s.result && onlyResultObjects) ? "rescan" : "keep";
+}
 
 window.orca.onMessage(m => {
   if (!m) return;
@@ -411,15 +480,17 @@ window.orca.onMessage(m => {
     for (const o of m.objects) { const opt = el("option", null, o.name); opt.value = o.index; $("obj").appendChild(opt); }
     if ([...$("obj").options].some(o => o.value === keep)) $("obj").value = keep;
     S.none = !m.objects.length;
-    if (S.none) { forget(); S.key = null; S.reading = false; }
-    else if (!S.busy && (S.force || key() !== S.key)) { forget(); scan(); }
+    const onlyResultObjects = !!S.result && m.objects.every(o => fromResult(S.result, o.name));
+    const action = objectsAction(S, S.none, key() !== S.key, onlyResultObjects);
+    if (action === "clear") { forget(); S.key = null; S.reading = false; }
+    else if (action === "rescan") { forget(); scan(); }
     else if (S.wantScan && !S.result && !S.busy && Date.now() - S.lastScan > SCAN_AGAIN_MS) scan();
     S.force = S.wantScan = false;
     render();
-  } else if (m.type === "colours" || m.type === "scan_error") {
+  } else if (m.type === "colors" || m.type === "scan_error") {
     if (m.seq !== S.seq) return;  // an answer to a question no longer asked
     S.reading = false; S.lastScan = Date.now();
-    if (m.type === "colours") { S.ledger = m; S.scanError = ""; }
+    if (m.type === "colors") { S.ledger = m; S.scanError = ""; }
     else { S.ledger = null; S.scanError = m.message; }
     render();
   } else if (m.type === "progress") {
@@ -429,7 +500,19 @@ window.orca.onMessage(m => {
     S.busy = false; S.progress = null; S.result = m;
     showSettings(false);
     render();
+    S.advice = null; S.adviceError = "";
+    post({type: "advice"});
     setTimeout(() => post({type: "refresh"}), 3000);  // the new object in the list
+  } else if (m.type === "advice") {
+    S.advice = m;
+    renderNext();
+  } else if (m.type === "applied") {
+    S.applying = false;
+    post({type: "advice"});  // the applied row goes; the list is read from the preset again
+  } else if (m.type === "apply_canceled" || m.type === "apply_error") {
+    S.applying = false;
+    S.adviceError = m.type === "apply_error" ? m.text : "";
+    post({type: "advice"});
   } else if (m.type === "error") {
     S.busy = false; S.progress = null; S.error = m.message;
     render();
@@ -440,7 +523,7 @@ $("refresh").onclick = () => { S.force = true; post({type: "refresh"}); };
 $("cancel").onclick = () => post({type: "cancel"});
 $("obj").onchange = () => { forget(); scan(); render(); };
 document.querySelectorAll('input[name="surface"]').forEach(r => r.addEventListener("change", optionsChanged));
-for (const id of ["thick", "joints", "plate"]) $(id).addEventListener("input", optionsChanged);
+for (const id of ["thick", "joints", "dowels", "flat", "plate"]) $(id).addEventListener("input", optionsChanged);
 $("go").onclick = () => {
   S.error = "";
   if (mode() !== "paint" && !(thick() >= 0.2 && thick() <= 5)) { S.error = "Thickness must be 0.2 to 5 mm."; renderNext(); return; }
@@ -448,7 +531,8 @@ $("go").onclick = () => {
   S.progress = {step: 0, total: 4, message: "starting"};
   showSettings(true);
   post({type: "split", index: parseInt($("obj").value, 10), split_joints: $("joints").checked,
-        surface_mode: mode(), surface_thickness: mode() === "paint" ? 0.6 : thick(), add_to_plate: $("plate").checked});
+        surface_mode: mode(), surface_thickness: mode() === "paint" ? 0.6 : thick(),
+        dowel_fit: $("dowels").value, lay_flat: $("flat").checked, add_to_plate: $("plate").checked});
   render();
 };
 window.addEventListener("focus", () => { if (!S.busy) { S.wantScan = true; post({type: "refresh"}); } });

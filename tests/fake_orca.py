@@ -91,9 +91,11 @@ def install(monkeypatch, tmp_path, fixture_3mf, objects):
         state.windows.append(window)
         return window
 
+    state.reply = "ok"  # what the user answers in a message box
+
     def message(text, title="", buttons="ok", icon="info"):
         state.messages.append((text, icon))
-        return "ok"
+        return state.reply
 
     _styles.clear()
     state.progress_styles = _styles
@@ -117,10 +119,38 @@ def install(monkeypatch, tmp_path, fixture_3mf, objects):
             return [name for name, _ in state.filaments]
 
         def full_config_value(self, key):
-            return ";".join(c for _, c in state.filaments) if key == "filament_colour" else ""
+            if key == "filament_colour":
+                return ";".join(c for _, c in state.filaments)
+            return state.process.get(key, "")
 
+        def current_process_preset(self):
+            return types.SimpleNamespace(name=state.process_name)
+
+    # The active process preset, and the writes made to it through begin_update / commit.
+    state.process = {"enable_prime_tower": "0"}
+    state.process_name = "0.20mm Standard @BBL X1C"
+    state.commits, state.commit_error = [], None
+
+    class Transaction:
+        def __init__(self):
+            self.staged = {}
+
+        def set(self, key, value):
+            if not isinstance(value, str):
+                raise TypeError("preset values are strings")
+            if key in self.staged:
+                raise ValueError(f"{key} is already staged")
+            self.staged[key] = value
+
+        def commit(self):
+            if state.commit_error is not None:
+                raise state.commit_error
+            state.process.update(self.staged)
+            state.commits.append(dict(self.staged))
+
+    preset = types.SimpleNamespace(process=types.SimpleNamespace(begin_update=Transaction))
     host = types.SimpleNamespace(model=lambda: Model(), plater=lambda: Plater(), ui=ui,
-                                 preset_bundle=lambda: Bundle(),
+                                 preset_bundle=lambda: Bundle(), preset=preset,
                                  plugin=types.SimpleNamespace(storage=storage))
     orca.base, orca.plugin, orca.host = base, plugin, host
     orca.script = types.SimpleNamespace(ScriptPluginCapabilityBase=ScriptBase)

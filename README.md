@@ -3,7 +3,7 @@
 # Color Split
 
 An OrcaSlicer 2.5 plugin that turns a color-painted model into separate printable parts, one
-per color. You can print each color on its own and glue or press-fit the parts together,
+per color. You can print each color on its own and join the parts with printed dowels,
 with no multi-material unit and no purge waste.
 
 ![The Color Split tab: each color found and the part it becomes](docs/images/tab.png)
@@ -14,8 +14,10 @@ Also on [Orca Cloud](https://cloud.orcaslicer.com/app/plugins/shared-plugins/3f2
 
 ## What it does
 Paint the model with OrcaSlicer's color painting tool, open the **Color Split** tab, pick the
-object and press **Split**. The parts land on the plate as one object, each part on its own
-filament, unsaved: save the project to keep them, or undo.
+object and press **Split**. Each part lands on the plate as its own object, on its own
+filament, in rows in the middle of the plate. If OrcaSlicer asks how to load the parts, choose
+**Import geometry only**, then **delete the original first**: the parts lie on top of it, and
+it would print with them. The parts are unsaved: save the project to keep them.
 
 - **Painted features come off along the edge they stand on.** A chimney on a roof, a raised
   logo or a ball on a shoulder is cut off where the model turns sharply. The cut follows the
@@ -51,7 +53,27 @@ With Raise or Inlay, paint inside an engraving (engraved text) fills the engravi
 A round part buried more than halfway, such as a ball joint, normally comes off as its
 visible part. With this option on, it comes out whole instead. The base is cut in two through
 it, so the ball fits between the two halves of its socket; this leaves a seam on the base.
-Only spheres are recognised.
+Only spheres are recognized.
+
+### Dowel joints (option, Normal)
+Where a color part sits on the base, both get matching blind holes, and 3 mm dowels are added
+as objects of their own in the base's filament. Press the dowels in to join the parts. A
+part wide enough gets two dowels, so it cannot turn; parts too small or too thin get none. The dowels print lying down, which makes them strong along their length, and
+each hole's mouth is a little wider so the first layers on the bed do not keep the dowel out.
+**Snug**, **Normal** and **Loose** set the play between dowel and hole (0.10, 0.15 and
+0.25 mm on the radius); **Off** leaves the parts without holes. Which play fits depends on
+your printer and filament, so start with Normal. The values have not been tuned on real
+prints yet.
+
+### Lay color parts flat (option, on)
+On the plate, each color part is turned to print lying on the bed, on the face that met the
+base where that face is flat, otherwise on the flat face that needs the least support. The
+base keeps the orientation of the model, and so do the STL files.
+
+### Print settings to change
+After a split that prints in two or more filaments, the tab lists print settings to change.
+For now that is the prime tower: when the active process preset has it off, **Apply** asks
+first and then turns it on. The preset is changed, not saved.
 
 ## Install
 1. Download the `.whl` file from the [latest release](../../releases/latest) (or build it, see
@@ -74,7 +96,7 @@ running OrcaSlicer (Windows). If that is not available, the result tells you to 
 ## Command line (no OrcaSlicer needed)
 ```
 python -m color_split project.3mf --list
-python -m color_split project.3mf --object 0 --out parts [--surface paint|raise|inlay] [--thickness 0.6] [--split-joints]
+python -m color_split project.3mf --object 0 --out parts [--surface paint|raise|inlay] [--thickness 0.6] [--split-joints] [--dowels off|snug|normal|loose] [--keep-orientation]
 ```
 
 ## Limits

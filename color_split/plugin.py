@@ -22,13 +22,22 @@ from pathlib import Path
 
 import orca
 
-from . import pipeline, plate
+from . import pipeline, plate, settings_advice
 from .pipeline import _safe
 from .solids import NotManifoldError
 from .threemf import ThreeMFError
 
 TITLE = "Color Split"
 log = logging.getLogger("color_split")
+
+# Apply on a suggested setting: a yes/no box, then the write on its own short-lived thread.
+CONFIRM_BUTTONS = "yes_no"
+CONFIRM_ICON = "question"
+CONFIRM_YES = "yes"
+USER_CANCELED_MARK = "was canceled"  # the host's RuntimeError text when the user stops a write
+APPLY_JOIN_TIMEOUT_SECONDS = 2.0
+APPLY_CANCELED = {"type": "apply_canceled"}
+BED_SHAPE_KEY = "printable_area"  # the bed's corners in the printer preset
 
 
 def _start_thread(fn) -> None:
@@ -110,7 +119,9 @@ def _options(data) -> tuple[int, dict]:
         index = int(data["index"])
         options = {"split_joints": bool(data.get("split_joints", False)),
                    "surface_mode": str(data.get("surface_mode", "paint")),
-                   "surface_thickness": float(data.get("surface_thickness", 0.6))}
+                   "surface_thickness": float(data.get("surface_thickness", 0.6)),
+                   "lay_flat": bool(data.get("lay_flat", True)),
+                   "dowel_fit": str(data.get("dowel_fit", "normal"))}
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError(f"invalid request: {exc}") from exc
     if options["surface_mode"] not in ("paint", "raise", "inlay"):
@@ -118,7 +129,31 @@ def _options(data) -> tuple[int, dict]:
     lo, hi = pipeline.surface.THICKNESS_RANGE
     if not lo <= options["surface_thickness"] <= hi:
         raise ValueError(f"thickness must be between {lo} and {hi} mm")
+    fits = (pipeline.DOWELS_OFF, *pipeline.dowels.FITS_MM)
+    if options["dowel_fit"] not in fits:
+        raise ValueError(f"unknown dowel fit {options['dowel_fit']!r}")
     return index, options
+
+
+def _host_options() -> dict:
+    """UI thread: what the split takes from the running OrcaSlicer, not from the request."""
+    try:
+        version = str(orca.host.app_info()["version"])
+    except Exception:  # noqa: BLE001 - an older host: the project names a built-in version
+        version = None
+    return {"orca_version": version, "bed_width": _bed_width()}
+
+
+def _bed_width() -> float | None:
+    """UI thread: the bed's size along x from the printer preset's ``printable_area``
+    ("0x0,256x0,256x256,0x256"), or None when it cannot be read."""
+    try:
+        area = str(orca.host.preset_bundle().full_config_value(BED_SHAPE_KEY))
+        xs = [float(x) for x in re.findall(r"(-?\d+(?:\.\d+)?)x-?\d+(?:\.\d+)?", area)]
+    except Exception:  # noqa: BLE001 - the rows then use a width that fits most beds
+        return None
+    width = max(xs) - min(xs) if xs else 0.0
+    return width if width > 0 else None
 
 
 def _filaments() -> tuple[list, list]:
@@ -142,7 +177,7 @@ def _swatch(slot: int, filaments: tuple[list, list]) -> dict:
     names, colours = filaments
     return {"filament": slot,
             "preset": names[slot - 1] if 1 <= slot <= len(names) else None,
-            "colour": colours[slot - 1] if 1 <= slot <= len(colours) else None}
+            "color": colours[slot - 1] if 1 <= slot <= len(colours) else None}
 
 
 def _surface(slot: int, shares: dict, filaments: tuple[list, list]) -> dict:
@@ -169,16 +204,29 @@ def _part_rows(summary, filaments: tuple[list, list] = ([], [])) -> list[dict]:
         stem = path.stem
         if stem.endswith("_base"):
             label, filament = "Base", None
+        elif stem.endswith("_dowels"):
+            label, filament = "Dowels", None  # printed in the base's filament
         else:
             filament = int(stem.rsplit("_color", 1)[-1]) if "_color" in stem else None
             label = f"Filament {filament}" if filament is not None else stem
         slot = summary.base if filament is None else filament
         rows.append({"label": label, "filament": filament, "file": path.name,
-                     "colour": _swatch(slot, filaments)["colour"],
+                     "color": _swatch(slot, filaments)["color"],
                      "preset": _swatch(slot, filaments)["preset"],
                      "volume": round(summary.volumes.get(path.name, 0.0), 1),
                      "pieces": summary.pieces.get(path.name, 1)})
     return rows
+
+
+def _process_preset() -> tuple[str, str | None]:
+    """UI thread: the active process preset's name and its prime-tower value."""
+    bundle = orca.host.preset_bundle()
+    preset = bundle.current_process_preset()
+    return str(preset.name), bundle.full_config_value(settings_advice.PRIME_TOWER_KEY)
+
+
+def _user_canceled(error: Exception) -> bool:
+    return isinstance(error, RuntimeError) and USER_CANCELED_MARK in str(error)
 
 
 def _import_hint(project: Path) -> list[str]:
@@ -186,7 +234,7 @@ def _import_hint(project: Path) -> list[str]:
     return ["To add the parts to the plate: File → Import → Import 3MF/STL… (Ctrl+I) and choose "
             f"{project.name}" + (" — its path is on the clipboard, paste it into the file name "
                                  "box." if copied else "."),
-            "The parts arrive as one object, aligned, each on its own filament.", ""]
+            "Each part arrives as its own object, on its own filament.", ""]
 
 
 def _failure(exc: BaseException) -> str:
@@ -233,6 +281,7 @@ class SplitPaintedPart(orca.script.ScriptPluginCapabilityBase):
         except ValueError as exc:
             orca.host.ui.message(f"Invalid input: {exc}", TITLE, icon="error")
             return
+        options.update(_host_options())
         window.close()
         try:
             tmp, out_dir = _export(self._storage_dir, index)
@@ -279,7 +328,7 @@ class SplitPaintedPart(orca.script.ScriptPluginCapabilityBase):
         lines = []
         if summary.project is not None:
             if plate.add_to_plate([summary.project]):
-                lines += ["The parts were added to the plate as one object, each on its own "
+                lines += ["Each part was added to the plate as its own object, on its own "
                           "filament (unsaved: save the project to keep them).", ""]
             else:
                 lines += _import_hint(summary.project)
@@ -304,6 +353,8 @@ if _pages is not None:
         _cancel = False
         _busy = False
         _scan_no = 0
+        _filaments_used = 0     # filaments the last split's parts print in; 0 before a split
+        _apply_thread: threading.Thread | None = None   # the one preset write in flight
 
         def get_name(self) -> str:
             return TITLE
@@ -355,9 +406,14 @@ if _pages is not None:
                     pass
             elif kind == "scan" and not self._busy:
                 self._start_scan(data)
+            elif kind == "advice":
+                self._post_advice()
+            elif kind == "apply_suggestion":
+                self._apply(data)
             elif kind == "split" and not self._busy:
                 try:
                     index, options = _options(data)
+                    options.update(_host_options())
                     filaments = _filaments()
                     tmp, out_dir = _export(self._storage(), index)
                 except Exception as exc:  # noqa: BLE001 - reported on the page
@@ -367,6 +423,55 @@ if _pages is not None:
                 self._busy, self._cancel = True, False
                 _start_thread(lambda: self._run(tmp, index, out_dir, options,
                                                 bool(data.get("add_to_plate", True)), filaments))
+
+        def on_unload(self) -> None:
+            # The host does not know the write thread, so it is waited for here.
+            self.wait_for_apply(APPLY_JOIN_TIMEOUT_SECONDS)
+
+        def _plans(self) -> tuple[str, list]:
+            name, tower = _process_preset()
+            return name, settings_advice.advise(self._filaments_used, tower)
+
+        def _post_advice(self) -> None:
+            try:
+                name, plans = self._plans()
+            except Exception:  # noqa: BLE001 - no preset to read: nothing to suggest
+                log.exception("could not read the process preset")
+                name, plans = "", []
+            self._post({"type": "advice", "preset": name,
+                        "rows": [settings_advice.row_message(plan) for plan in plans]})
+
+        def _apply(self, data: dict) -> None:
+            """Apply suggestion row `index`, after a yes. The rows are read again, so a row the
+            page still shows but that no longer applies (changed by hand) is not written."""
+            index, key = data.get("index"), data.get("key")
+            try:
+                name, plans = self._plans()
+            except Exception as exc:  # noqa: BLE001 - reported on the page
+                self._post({"type": "apply_error", "text": f"Could not read the process preset: {exc}"})
+                return
+            in_range = isinstance(index, int) and not isinstance(index, bool) and 0 <= index < len(plans)
+            if not in_range or plans[index].key != key or not self.wait_for_apply(0.0):
+                self._post(APPLY_CANCELED)
+                return
+            plan = plans[index]
+            answer = orca.host.ui.message(settings_advice.confirm_text(plan, name), TITLE,
+                                          buttons=CONFIRM_BUTTONS, icon=CONFIRM_ICON)
+            if answer != CONFIRM_YES:
+                self._post(APPLY_CANCELED)
+                return
+            # commit() hands the change to the UI thread and waits for it: never on this thread.
+            self._apply_thread = threading.Thread(target=self._write, args=(plan, index),
+                                                  name="color_split_apply", daemon=True)
+            self._apply_thread.start()
+
+        def wait_for_apply(self, timeout_seconds: float) -> bool:
+            """Wait for the preset write in flight; returns whether none is running afterwards."""
+            thread = self._apply_thread
+            if thread is None:
+                return True
+            thread.join(timeout_seconds)
+            return not thread.is_alive()
 
         def _start_scan(self, data: dict) -> None:
             seq = data.get("seq")
@@ -382,7 +487,22 @@ if _pages is not None:
                 return
             _start_thread(lambda: self._scan(tmp, index, seq, filaments))
 
-        # --- background thread -------------------------------------------------------------
+        # --- background threads ------------------------------------------------------------
+        def _write(self, plan, index: int) -> None:
+            try:
+                transaction = orca.host.preset.process.begin_update()
+                transaction.set(plan.key, plan.after)
+                transaction.commit()
+            except Exception as exc:  # noqa: BLE001 - the host raises ValueError or RuntimeError
+                if _user_canceled(exc):
+                    self._post(APPLY_CANCELED)
+                else:
+                    log.exception("could not change %s", plan.key)
+                    self._post({"type": "apply_error", "text": f"Could not change {plan.label}: {exc}"})
+                return
+            log.info("process preset: %s %s -> %s", plan.key, plan.before, plan.after)
+            self._post({"type": "applied", "index": index})
+
         def _scan(self, tmp: Path, index: int, seq, filaments: tuple[list, list]) -> None:
             try:
                 found = pipeline.scan(tmp, index)
@@ -393,9 +513,9 @@ if _pages is not None:
                 return
             finally:
                 tmp.unlink(missing_ok=True)
-            self._post({"type": "colours", "seq": seq, "index": index, "name": found.name,
+            self._post({"type": "colors", "seq": seq, "index": index, "name": found.name,
                         "base": _surface(found.base, found.shares, filaments),
-                        "colours": _painted_colours(found.base, found.shares, filaments)})
+                        "colors": _painted_colours(found.base, found.shares, filaments)})
 
         def _run(self, tmp: Path, index: int, out_dir: Path, options: dict, add: bool,
                  filaments: tuple[list, list] = ([], [])) -> None:
@@ -425,6 +545,7 @@ if _pages is not None:
             lines += [f"{p.name}: {summary.volumes[p.name]:.0f} mm³" for p in summary.files]
             lines += summary.warnings
             parts = _part_rows(summary, filaments)
+            self._filaments_used = settings_advice.filaments_used(parts, summary.base)
             made = {row["filament"] for row in parts}
             found = [{**c, "outcome": "part" if c["filament"] in made else "paint"}
                      for c in _painted_colours(summary.base, summary.shares, filaments)]
@@ -433,6 +554,7 @@ if _pages is not None:
                         "project": summary.project.name if summary.project is not None else None,
                         "base": _surface(summary.base, summary.shares, filaments),
                         "folder": str(out_dir), "added": bool(sent),
+                        "laid_flat": bool(options.get("lay_flat", True)),
                         "hint": [l for l in _import_hint(summary.project) if l]
                         if summary.project is not None and add and not sent else [],
                         "parts": parts, "warnings": summary.warnings})

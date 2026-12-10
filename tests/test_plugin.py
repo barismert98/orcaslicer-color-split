@@ -174,7 +174,7 @@ def test_page_shows_only_measured_motion_and_handles_every_reply():
     from pathlib import Path
     html = (Path(__file__).resolve().parents[1] / "color_split" / "ui" / "page.html").read_text("utf-8")
     assert "@keyframes" not in html and "transition:" not in html and "animation" not in html
-    for reply in ("objects", "colours", "scan_error", "progress", "done", "error"):
+    for reply in ("objects", "colors", "scan_error", "progress", "done", "error"):
         assert f'"{reply}"' in html
 
 
@@ -214,15 +214,15 @@ def test_page_scan_reports_the_colours_found(env):
     page.on_message(json.dumps({"type": "scan", "index": 1, "seq": 7}))
     reply = state.page_posts[-1]
     base, painted = fixture_shares(tmp)
-    assert reply["type"] == "colours" and reply["seq"] == 7 and reply["index"] == 1
+    assert reply["type"] == "colors" and reply["seq"] == 7 and reply["index"] == 1
     assert reply["name"] == "cube"
     assert reply["base"]["filament"] == 1
-    assert reply["base"]["colour"] == "#F2F2F2" and reply["base"]["preset"] == "Generic PLA"
+    assert reply["base"]["color"] == "#F2F2F2" and reply["base"]["preset"] == "Generic PLA"
     assert reply["base"]["share"] == pytest.approx(base, abs=0.05)
-    assert [c["filament"] for c in reply["colours"]] == [2]
-    assert reply["colours"][0]["colour"] == "#E53935"
-    assert reply["colours"][0]["preset"] == "Generic PETG"
-    assert reply["colours"][0]["share"] == pytest.approx(painted, abs=0.05)
+    assert [c["filament"] for c in reply["colors"]] == [2]
+    assert reply["colors"][0]["color"] == "#E53935"
+    assert reply["colors"][0]["preset"] == "Generic PETG"
+    assert reply["colors"][0]["share"] == pytest.approx(painted, abs=0.05)
     assert list((tmp / "storage" / "tmp").glob("*.3mf")) == []  # the scan leaves nothing behind
 
 
@@ -260,8 +260,8 @@ def test_filament_colours_missing_still_scans(env):
     page = open_page(state)
     page.on_message(json.dumps({"type": "scan", "index": 1, "seq": 1}))
     reply = state.page_posts[-1]
-    assert reply["type"] == "colours"
-    assert reply["colours"][0]["colour"] is None and reply["colours"][0]["preset"] is None
+    assert reply["type"] == "colors"
+    assert reply["colors"][0]["color"] is None and reply["colors"][0]["preset"] is None
 
 
 def test_done_says_what_became_of_each_colour(env, monkeypatch):
@@ -275,7 +275,7 @@ def test_done_says_what_became_of_each_colour(env, monkeypatch):
     assert [(c["filament"], c["outcome"]) for c in done["found"]] == [(2, "part")]
     assert done["project"] == "cube_split.3mf"
     rows = {p["filament"]: p for p in done["parts"]}
-    assert rows[None]["colour"] == "#F2F2F2" and rows[2]["colour"] == "#E53935"
+    assert rows[None]["color"] == "#F2F2F2" and rows[2]["color"] == "#E53935"
 
 
 def test_done_marks_a_colour_with_no_part_as_paint(env, monkeypatch):
@@ -292,3 +292,148 @@ def test_done_marks_a_colour_with_no_part_as_paint(env, monkeypatch):
     page = open_page(state)
     page.on_message(json.dumps({"type": "split", "index": 1}))
     assert [(c["filament"], c["outcome"]) for c in state.page_posts[-1]["found"]] == [(2, "paint")]
+
+
+# --- suggested print settings ----------------------------------------------------------------
+
+def split_on_plate(state, monkeypatch):
+    import color_split.plugin as plugin
+    monkeypatch.setattr(plugin.plate, "add_to_plate", lambda paths: True)
+    page = open_page(state)
+    page.on_message(json.dumps({"type": "split", "index": 1}))
+    assert state.page_posts[-1]["type"] == "done"
+    return page
+
+
+def ask_advice(state, page):
+    page.on_message(json.dumps({"type": "advice"}))
+    reply = state.page_posts[-1]
+    assert reply["type"] == "advice"
+    return reply
+
+
+def apply_first(state, page):
+    page.on_message(json.dumps({"type": "apply_suggestion", "index": 0, "key": "enable_prime_tower"}))
+    assert page.wait_for_apply(2.0)
+    return state.page_posts[-1]
+
+
+def test_advice_before_any_split_is_empty(env):
+    state, _, _ = env
+    assert ask_advice(state, open_page(state))["rows"] == []
+
+
+def test_two_filament_split_with_tower_off_suggests_the_tower(env, monkeypatch):
+    state, _, _ = env
+    reply = ask_advice(state, split_on_plate(state, monkeypatch))
+    assert reply["preset"] == "0.20mm Standard @BBL X1C"
+    [row] = reply["rows"]
+    assert (row["key"], row["before"], row["after"]) == ("enable_prime_tower", "Off", "On")
+
+
+def test_tower_already_on_suggests_nothing(env, monkeypatch):
+    state, _, _ = env
+    state.process["enable_prime_tower"] = "1"
+    assert ask_advice(state, split_on_plate(state, monkeypatch))["rows"] == []
+
+
+def test_apply_yes_writes_a_string_and_the_row_goes(env, monkeypatch):
+    state, _, _ = env
+    page = split_on_plate(state, monkeypatch)
+    state.reply = "yes"
+    assert apply_first(state, page) == {"type": "applied", "index": 0}
+    assert state.commits == [{"enable_prime_tower": "1"}]
+    text, icon = state.messages[-1]
+    assert icon == "question" and '"0.20mm Standard @BBL X1C"' in text
+    assert ask_advice(state, page)["rows"] == []
+
+
+def test_apply_no_changes_nothing(env, monkeypatch):
+    state, _, _ = env
+    page = split_on_plate(state, monkeypatch)
+    state.reply = "no"
+    assert apply_first(state, page) == {"type": "apply_canceled"}
+    assert state.commits == [] and state.process["enable_prime_tower"] == "0"
+
+
+def test_apply_a_row_no_longer_shown_is_refused(env, monkeypatch):
+    state, _, _ = env
+    page = split_on_plate(state, monkeypatch)
+    state.process["enable_prime_tower"] = "1"  # the user turned it on by hand meanwhile
+    state.reply = "yes"
+    assert apply_first(state, page) == {"type": "apply_canceled"}
+    assert state.commits == [] and len(state.messages) == 0
+
+
+def test_apply_write_failure_is_reported(env, monkeypatch):
+    state, _, _ = env
+    page = split_on_plate(state, monkeypatch)
+    state.reply, state.commit_error = "yes", ValueError("bad value")
+    reply = apply_first(state, page)
+    assert reply["type"] == "apply_error" and "bad value" in reply["text"]
+
+
+def test_apply_canceled_by_host_is_not_an_error(env, monkeypatch):
+    state, _, _ = env
+    page = split_on_plate(state, monkeypatch)
+    state.reply, state.commit_error = "yes", RuntimeError("the update was canceled")
+    assert apply_first(state, page) == {"type": "apply_canceled"}
+
+
+def test_page_handles_the_apply_replies():
+    from pathlib import Path
+    html = (Path(__file__).resolve().parents[1] / "color_split" / "ui" / "page.html").read_text("utf-8")
+    for reply in ("advice", "applied", "apply_canceled", "apply_error"):
+        assert f'"{reply}"' in html
+
+
+def test_the_dowels_file_is_shown_as_dowels_in_the_base_filament(env):
+    from pathlib import Path
+    from types import SimpleNamespace
+    plugin = sys.modules["color_split.plugin"]  # loaded by env
+    summary = SimpleNamespace(files=[Path("cube_base.stl"), Path("cube_dowels.stl")], base=1,
+                              volumes={"cube_dowels.stl": 112.0}, pieces={"cube_dowels.stl": 2})
+    rows = plugin._part_rows(summary)
+    assert rows[1]["label"] == "Dowels" and rows[1]["filament"] is None and rows[1]["pieces"] == 2
+
+
+def test_the_split_project_names_the_host_version(env, monkeypatch):
+    import zipfile
+    state, _, tmp = env
+    sys.modules["orca"].host.app_info = lambda: {"version": "2.5.2"}
+    split_on_plate(state, monkeypatch)
+    project = tmp / "storage" / "out" / "cube" / "cube_split.3mf"
+    with zipfile.ZipFile(project) as archive:
+        assert '<metadata name="OrcaSlicer">2.5.2</metadata>' in archive.read("3D/3dmodel.model").decode()
+
+
+def test_page_options_for_dowels_and_laying_flat_reach_the_split(env, monkeypatch):
+    state, _, _ = env
+    import color_split.plugin as plugin
+    monkeypatch.setattr(plugin.plate, "add_to_plate", lambda paths: True)
+    page = open_page(state)
+    page.on_message(json.dumps({"type": "split", "index": 1, "dowel_fit": "off", "lay_flat": False}))
+    done = state.page_posts[-1]
+    assert done["type"] == "done" and done["laid_flat"] is False
+    assert [row["label"] for row in done["parts"]] == ["Base", "Filament 2"]  # no Dowels row
+    page.on_message(json.dumps({"type": "split", "index": 1}))
+    done = state.page_posts[-1]
+    assert done["laid_flat"] is True and done["parts"][-1]["label"] == "Dowels"
+
+
+def test_page_refuses_an_unknown_dowel_fit(env):
+    state, _, _ = env
+    page = open_page(state)
+    page.on_message(json.dumps({"type": "split", "index": 1, "dowel_fit": "tight"}))
+    assert state.page_posts[-1]["type"] == "error" and "dowel" in state.page_posts[-1]["message"]
+    assert state.exports == []
+
+
+def test_the_parts_are_set_in_rows_as_wide_as_the_printers_bed(env, monkeypatch):
+    from color_split import threemf
+    state, _, tmp = env
+    state.process["printable_area"] = "0x0,40x0,40x40,0x40"
+    split_on_plate(state, monkeypatch)
+    project = tmp / "storage" / "out" / "cube" / "cube_split.3mf"
+    xs = [threemf.read_object(project, index).V[:, 0] for index, _ in threemf.list_objects(project)]
+    assert max(x.max() for x in xs) - min(x.min() for x in xs) <= 20 + 1e-6  # 40 less the margins

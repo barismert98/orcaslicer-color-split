@@ -24,3 +24,20 @@ def test_metadata_lf_and_record_matches(tmp_path):
     assert b"\r" not in fixed and b"Name: Color-Split\n" in fixed
     assert "\r" not in record
     assert f"p-9.dist-info/METADATA,{build_wheel._hash(fixed)},{len(fixed)}" in record
+
+
+def test_a_wheel_built_into_another_folder_is_normalized_too(tmp_path, monkeypatch):
+    """The wheel to try or install before a release takes the same path as the release wheel."""
+    def fake_build(command, cwd, check):
+        built = Path(command[command.index("--outdir") + 1]) / "color_split-9.9.9-py3-none-any.whl"
+        with zipfile.ZipFile(built, "w") as z:
+            z.writestr("p-9.dist-info/METADATA", b"Name: Color-Split\r\nVersion: 9.9.9\r\n")
+            z.writestr("p-9.dist-info/RECORD", "p-9.dist-info/METADATA,sha256=old,36\r\np-9.dist-info/RECORD,,\r\n")
+
+    monkeypatch.setattr(build_wheel.subprocess, "run", fake_build)
+    project = Path(__file__).resolve().parent.parent
+    wheel = build_wheel.build(project, tmp_path / "dist")
+    assert wheel.parent == tmp_path / "dist"
+    assert wheel.name.startswith("Color_Split-") and wheel.name.endswith("_any.whl")
+    with zipfile.ZipFile(wheel) as z:
+        assert b"\r" not in z.read("p-9.dist-info/METADATA")
