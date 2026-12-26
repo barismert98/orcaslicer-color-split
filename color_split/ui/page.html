@@ -1,541 +1,701 @@
 <!DOCTYPE html>
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Color Split</title>
 <style>
-/* Colors come from OrcaSlicer's --orca-* theme and the project's real filament colors.
-   Grays are translucent so they work on both themes. Nothing here moves on its own. */
+/* Colors come from OrcaSlicer's --orca-* theme and the project's real filament
+   colors. Grays are translucent so they work on both themes. */
 :root{--raised:rgba(128,128,128,.10);--raised-2:rgba(128,128,128,.18);--track:rgba(128,128,128,.28);
   --solid:rgba(128,128,128,.6);--line:var(--orca-border,rgba(128,128,128,.35));--muted:var(--orca-muted,#8a8a8a);
   --accent:var(--orca-accent,#00897b);--accent-fg:var(--orca-accent-fg,#fff);--outline:var(--orca-muted,#8a8a8a)}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 html,body{height:100%}
 body{margin:0;background:var(--orca-bg,transparent);color:var(--orca-fg,inherit);font:13px/1.45 var(--orca-font,"Segoe UI",system-ui,sans-serif)}
-h1,h2,h3,p,ol,ul{margin:0}
-.tab{min-height:100%;padding:18px 24px 0;display:flex;flex-direction:column;gap:14px}
-.num{font-variant-numeric:tabular-nums}
-
-.top{display:flex;flex-wrap:wrap;align-items:center;gap:12px 14px}
-.top img{width:30px;height:30px;flex:none}
-.top h1{font-size:17px;font-weight:600;line-height:1.15}
-.top .sub{font-size:12px;color:var(--muted)}
-.pick{margin-left:auto;display:flex;align-items:center;gap:8px;min-width:0;flex:0 1 420px}
-.pick label{color:var(--muted)}
-.pick select{flex:1}
-select,input[type=number]{height:32px;padding:0 9px;font:inherit;color:inherit;background:var(--raised-2);border:1px solid var(--line);border-radius:5px;min-width:0}
-option{color:var(--orca-fg,#222);background:var(--orca-bg,#fff)}
-select:disabled,input:disabled{opacity:.55}
-.icon{width:32px;height:32px;flex:none;padding:0;border:1px solid var(--line);border-radius:5px;background:var(--raised-2);color:inherit;font-size:15px;line-height:1;cursor:pointer}
-.icon:hover:not(:disabled){background:var(--track)}
-.icon:disabled{opacity:.45;cursor:default}
-:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-
-.main{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 420px;grid-template-rows:auto auto 1fr auto;
-  grid-template-areas:"left next" "left set" "left gap" "left acts";gap:14px 24px;min-height:0}
-.left{grid-area:left;display:flex;flex-direction:column;gap:14px;min-width:0;padding-bottom:18px}
-.next{grid-area:next}.set{grid-area:set}.acts{grid-area:acts}
-
-.heads,.lrow{display:grid;grid-template-columns:minmax(0,1.1fr) 40px minmax(0,1fr)}
-.heads{font-size:12px;font-weight:600;color:var(--muted);padding-bottom:6px;border-bottom:1px solid var(--line);align-items:center}
-.heads>div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.heads svg{justify-self:center;width:20px;height:20px}
-.lrow{min-height:56px;align-items:center;border-bottom:1px solid var(--line)}
-.from{display:grid;grid-template-columns:22px minmax(110px,1fr) minmax(70px,170px) 112px;grid-template-areas:"sw text bar pct";gap:0 10px;align-items:center;padding:5px 0;min-width:0}
-.sw{grid-area:sw;width:22px;height:22px;border-radius:50%;box-shadow:0 0 0 1px var(--outline)}
-.text{grid-area:text;min-width:0}
-.text div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.name{font-size:13.5px;font-weight:600;line-height:1.3}
-.sub2{font-size:12px;color:var(--muted);line-height:1.3}
-.bar{grid-area:bar;height:8px;border-radius:4px;background:var(--track);overflow:hidden}
-.bar i{display:block;height:100%;min-width:3px;border-radius:4px;box-shadow:inset 0 0 0 1px var(--outline)}
-.pct{grid-area:pct;text-align:right;white-space:nowrap;font-size:12px;color:var(--muted)}
-.pct b{font-size:14px;font-weight:600;color:var(--orca-fg,inherit)}
-.seam{align-self:stretch;position:relative}
-.seam::before{content:"";position:absolute;left:50%;top:0;bottom:0;border-left:1px solid var(--line)}
-.to{min-width:0;padding:5px 0}
-.to .l1{font-weight:600;line-height:1.3}
-.to .l1 span{font-weight:400}
-.to .l2{font-size:12px;color:var(--muted);line-height:1.3;overflow-wrap:anywhere}
-.blank{padding:26px 0;color:var(--muted);border-bottom:1px solid var(--line)}
-
-.note{padding:10px 12px;border-radius:6px;background:var(--raised)}
-.notes h3{font-size:12px;font-weight:600;color:var(--muted);margin-bottom:6px}
-.notes ul{padding:0;list-style:none}
-.notes li{padding:0 0 5px 14px;position:relative;overflow-wrap:anywhere}
-.notes li::before{content:"";position:absolute;left:1px;top:6px;width:6px;height:6px;border-radius:50%;border:1.5px solid var(--muted)}
-.notes summary{cursor:pointer;font-weight:600;text-decoration:underline;list-style:none;width:max-content}
-.notes summary::-webkit-details-marker{display:none}
-.notes details[open] summary{display:none}
-
-.card{padding:14px 16px;background:var(--raised);border-radius:8px;min-width:0}
-.card h2{font-size:12px;font-weight:600;color:var(--muted);margin-bottom:6px}
-.card ol{padding:0 0 0 18px}
-.card ol li{padding-bottom:3px}
-.done{font-size:16px;font-weight:600;margin-bottom:3px;overflow-wrap:anywhere}
-.steps{margin:8px 0 10px;padding:0;list-style:none}
-.steps li{padding:5px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
-.steps b{font-weight:600}
-.path{font-size:12px;color:var(--muted);overflow-wrap:anywhere;margin-bottom:8px}
-.alert{padding:8px 10px;margin-bottom:10px;border-left:3px solid #d9403a;background:rgba(217,64,58,.12);border-radius:0 4px 4px 0;overflow-wrap:anywhere}
-.advice{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
-.advice h2{margin-bottom:2px}
-.sug{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:center;padding:8px 0}
-.sug .why{grid-column:1;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
-.sug button{grid-column:2;grid-row:1 / span 2;height:32px;padding:0 14px}
-.pbar{height:8px;border-radius:4px;background:var(--track);margin:8px 0 2px;overflow:hidden}
-.pbar i{display:block;height:100%;background:var(--accent)}
-
-.ctl-label{font-weight:600;margin-bottom:6px}
-.modes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
-.mode{display:block;position:relative;padding:8px;border-radius:6px;border:1px solid var(--line);min-width:0;cursor:pointer}
-.mode input{position:absolute;opacity:0;pointer-events:none}
-.mode:has(input:checked){border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
-.mode:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:1px}
-.mode svg{width:100%;height:32px;display:block;margin-bottom:5px}
-.mode b{display:block;font-weight:600}
-.mode span{display:block;font-size:12px;line-height:1.3;color:var(--muted)}
-.line{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid var(--line)}
-.modes+.line{margin-top:10px}
-.line b{font-weight:600}
-.line small{display:block;font-size:12px;color:var(--muted)}
-.unit{position:relative;width:104px;flex:none}.unit input{width:100%;padding-right:32px}
-.unit span{position:absolute;right:9px;top:7px;color:var(--muted);pointer-events:none}
-.tg{position:relative;width:34px;height:18px;flex:none}
-.tg input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer;z-index:1}
-.tg span{position:absolute;inset:0;border-radius:9px;background:var(--raised-2);border:1px solid var(--line)}
-.tg span::after{content:"";position:absolute;width:12px;height:12px;left:2px;top:2px;border-radius:50%;background:var(--muted)}
-.tg input:checked+span{background:var(--accent);border-color:var(--accent)}
-.tg input:checked+span::after{left:18px;background:var(--accent-fg)}
-.tg input:focus-visible+span{outline:2px solid var(--accent);outline-offset:1px}
-
-details.set{padding:0}
-details.set>summary{display:flex;align-items:center;gap:10px;padding:11px 16px;cursor:pointer;list-style:none}
-details.set>summary::-webkit-details-marker{display:none}
-details.set>summary svg{width:14px;height:14px;margin-left:auto;flex:none;color:var(--muted)}
-details.set[open]>summary svg{transform:rotate(180deg)}
-details.set.plain>summary{display:none}
-details.set .inner{padding:0 16px 14px}
-details.set.plain .inner{padding-top:14px}
-.sumtxt{min-width:0;color:var(--muted)}
-
-button{font:inherit}
-.acts{display:flex;gap:8px;position:sticky;bottom:0;background:var(--orca-bg,transparent);padding:10px 0 16px;z-index:2}
-.go,.ghost{height:40px;border-radius:5px;padding:0 16px;cursor:pointer}
-.go{flex:1;min-width:0;border:1px solid var(--accent);background:var(--accent);color:var(--accent-fg);font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.go.again{background:transparent;color:inherit}
-.ghost{background:transparent;color:inherit;border:1px solid var(--line)}
-.ghost:hover:not(:disabled){background:var(--raised)}
-button:disabled{opacity:.45;cursor:default}
-.wide{width:100%;height:32px}
-
-@media (max-width:900px){
-  .tab{padding:14px 16px 0}
-  .main{grid-template-columns:minmax(0,1fr);grid-template-rows:none;grid-template-areas:none;gap:12px;align-content:start}
-  .left,.next,.set,.acts{grid-area:auto}
-  .tab.finished .next{order:-1}
-  .left{order:0;padding-bottom:0}.next{order:1}.set{order:2}
-  .acts{order:3;border-top:1px solid var(--line);padding:10px 0 12px}
-  .pick{margin-left:0;flex:1 1 100%}
-  .heads,.lrow{grid-template-columns:minmax(0,1.15fr) 24px minmax(0,1fr)}
-  .heads svg{width:16px;height:16px}
-  .from{grid-template-columns:22px minmax(0,1fr) auto;grid-template-areas:"sw text pct" "sw bar bar";gap:3px 8px}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.app{display:grid;grid-template-columns:minmax(0,1fr) 392px;height:100vh}
+.stage{position:relative;overflow:hidden;min-height:0}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+.stage canvas:active{cursor:grabbing}
+#labels{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+#labels span{position:absolute;transform:translate(-50%,-50%);padding:0 6px;border-radius:9px;background:#1c1c1e;color:#fff;font-size:12px;line-height:18px;white-space:nowrap}
+#labels span.faint{opacity:.35}
+.empty{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;padding:32px;text-align:center;gap:14px}
+.empty h2{margin:0;font-size:18px;font-weight:600}
+.empty ol{margin:0;padding-left:20px;text-align:left;max-width:40ch;color:var(--muted)}
+.empty li+li{margin-top:6px}
+.empty p{margin:0;color:var(--muted);max-width:46ch}
+.picked{position:absolute;left:16px;top:14px;margin:0;max-width:calc(100% - 32px);padding:5px 10px;border-radius:6px;background:#1c1c1e;color:#fff}
+.stagebar{position:absolute;left:16px;right:16px;bottom:14px;display:flex;align-items:center;gap:12px;color:var(--muted)}
+input[type=range]{appearance:none;height:18px;margin:0;padding:0;border:0;background:none;cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:var(--solid)}
+input[type=range]::-webkit-slider-thumb{appearance:none;width:16px;height:16px;margin-top:-6px;border-radius:50%;background:var(--accent)}
+.stagebar input{flex:0 1 260px}
+.stagebar button{margin-left:auto}
+.side{border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.top{display:flex;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.top svg,.top img{width:26px;height:26px;flex:none}
+select,input[type=number]{background:var(--raised);border:1px solid var(--line);border-radius:4px;padding:5px 8px;min-width:0}
+select option{color:#1c1c1e;background:#fff}
+.top select{flex:1}
+.scroll{flex:1;overflow-y:auto;min-height:0}
+.part{padding:14px 16px}
+.scroll .part{border-top:1px solid var(--line)}
+.scroll>.part:first-child{border-top:0}
+.part h2,.part h3{margin:0 0 8px;font-size:14px;font-weight:600}
+.part h3{font-size:13px}
+.quiet{color:var(--muted);margin:6px 0 0}
+/* OrcaSlicer styles plain buttons itself, white on its accent color, so a button that
+   sets a background has to set its text color too. */
+.btn{border:1px solid var(--line);background:var(--raised);color:var(--orca-fg,inherit);border-radius:4px;padding:5px 12px}
+.btn:hover:not(:disabled){background:var(--raised-2)}
+.btn:disabled{opacity:.5;cursor:default}
+.btn.main{background:var(--accent);border-color:var(--accent);color:var(--accent-fg);font-weight:600;padding:8px 14px}
+.btn.main:hover:not(:disabled){filter:brightness(1.08);background:var(--accent)}
+.btn.wide{width:100%}
+.btn.plain{border-color:transparent;background:none;text-decoration:underline;text-underline-offset:3px;padding:5px 0}
+.sw{width:16px;height:16px;border-radius:3px;border:1px solid var(--outline);flex:none}
+.row{padding:9px 0}
+.row+.row{border-top:1px solid var(--line)}
+.row .head{display:flex;align-items:center;gap:9px}
+.row .who{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .who small{font-size:12px;color:var(--muted);margin-left:6px}
+.row .fate{flex:none;font-weight:600}
+.row .fate.stay,.row .fate.share{font-weight:400;color:var(--muted)}
+.row .why{margin:4px 0 0 25px;color:var(--muted)}
+.row .do{margin:6px 0 0 25px;display:flex;gap:6px;flex-wrap:wrap}
+.row .head:has(.chips) .who{flex:none}
+.chips{display:flex;flex-wrap:wrap;gap:4px;flex:1;min-width:0}
+.chip{border:1px solid var(--line);background:none;color:var(--orca-fg,inherit);border-radius:4px;padding:1px 7px;font-size:12px;font-variant-numeric:tabular-nums}
+.chip:hover{background:var(--raised-2)}
+.chip[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+details>summary{cursor:pointer;font-weight:600;list-style:none;display:flex;gap:8px;align-items:baseline}
+details>summary::-webkit-details-marker{display:none}
+details>summary::before{content:"";width:6px;height:6px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);flex:none;align-self:center}
+details[open]>summary::before{transform:rotate(45deg)}
+#sumtxt{font-weight:400;color:var(--muted);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.modes{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:6px 0 4px;border:0;padding:0}
+.modes label{border:1px solid var(--line);border-radius:4px;padding:6px 6px 8px;cursor:pointer;text-align:center}
+.modes label:hover{background:var(--raised)}
+.modes label:has(:checked){border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.modes label:has(:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+.modes label{position:relative}
+.modes input{position:absolute;opacity:0;pointer-events:none}
+.modes svg{width:100%;height:auto;display:block;margin-bottom:4px}
+.set{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:10px}
+.set input[type=number]{width:72px}
+.set input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent)}
+.set:has(:disabled){opacity:.5}
+.set small{display:block;font-size:12px;color:var(--muted)}
+.bar{height:6px;border-radius:3px;background:var(--track);overflow:hidden;margin:8px 0}
+.bar i{display:block;height:100%;background:var(--accent)}
+.busy{display:flex;align-items:center;gap:12px}
+.busy p{flex:1;margin:0}
+.fault{margin:0 0 10px;padding:8px 10px;border-radius:4px;background:rgba(200,60,40,.16)}
+.note{margin:10px 0 0;padding:8px 10px;border-radius:4px;background:var(--raised)}
+.note p{margin:0}
+.note p+p{margin-top:6px}
+.ways{display:grid;gap:12px;margin-top:10px}
+.ways.again{grid-template-columns:1fr 1fr;gap:8px}
+.ways p{margin:5px 0 0;color:var(--muted)}
+.ways b{font-weight:600;color:var(--orca-fg,inherit)}
+table{width:100%;border-collapse:collapse}
+td{padding:5px 0;vertical-align:top}
+tr+tr td{border-top:1px solid var(--line)}
+td:last-child{text-align:right;padding-left:10px}
+td small{display:block;font-size:12px;color:var(--muted)}
+.path{overflow-wrap:anywhere}
+.links{display:flex;flex-wrap:wrap;gap:4px 18px;margin-top:10px}
+@media (max-width:820px){
+  .app{display:block;height:auto}
+  .stage{height:46vh;min-height:260px}
+  .side{border-left:0;border-top:1px solid var(--line)}
+  .scroll{overflow:visible}
 }
-</style></head><body>
+</style>
+</head>
+<body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
- <symbol id="slid" viewBox="0 0 64 64"><path d="M29,8 A20,20 0 0 0 29,48 Z" fill="currentColor"/><path d="M36,16 A20,20 0 0 1 36,56 Z" fill="currentColor"/></symbol>
- <symbol id="chev" viewBox="0 0 16 16"><path d="M3 6 L8 11 L13 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
- <!-- Side views that explain each option; they are not the user's model -->
- <symbol id="m-cut" viewBox="0 0 150 44"><path d="M8,12 H52 C54,32 96,32 98,12 H142 V40 H8 Z" fill="var(--solid)"/><path d="M57,12 H93 C90,27 60,27 57,12 Z" fill="var(--accent)"/></symbol>
- <symbol id="m-raise" viewBox="0 0 150 44"><rect x="8" y="16" width="134" height="24" fill="var(--solid)"/><rect x="54" y="6" width="42" height="9" fill="var(--accent)"/></symbol>
- <symbol id="m-inlay" viewBox="0 0 150 44"><path d="M8,12 H52 V24 H98 V12 H142 V40 H8 Z" fill="var(--solid)"/><rect x="54" y="12" width="42" height="10" fill="var(--accent)"/></symbol>
+<symbol id="m-cut" viewBox="0 0 150 44"><path d="M8,12 H52 C54,32 96,32 98,12 H142 V40 H8 Z" fill="var(--solid)"/><path d="M57,12 H93 C90,27 60,27 57,12 Z" fill="var(--accent)"/></symbol>
+<symbol id="m-raise" viewBox="0 0 150 44"><rect x="8" y="16" width="134" height="24" fill="var(--solid)"/><rect x="54" y="6" width="42" height="9" fill="var(--accent)"/></symbol>
+<symbol id="m-inlay" viewBox="0 0 150 44"><path d="M8,12 H52 V24 H98 V12 H142 V40 H8 Z" fill="var(--solid)"/><rect x="54" y="12" width="42" height="10" fill="var(--accent)"/></symbol>
 </defs></svg>
-<div class="tab" id="tab">
- <header class="top">
-  <img src="data:image/svg+xml;base64,__ICON__" alt="">
-  <div><h1>Color Split</h1><div class="sub">From one painted model to separate parts</div></div>
-  <div class="pick"><label for="obj">Object</label><select id="obj"></select>
-   <button class="icon" id="refresh" title="Read the plate and the colors again" aria-label="Read the plate again">&#x21bb;</button></div>
- </header>
- <div class="main">
-  <div class="left">
-   <div>
-    <div class="heads"><div id="head-from">Colors found</div><svg aria-hidden="true"><use href="#slid"/></svg><div id="head-to"></div></div>
-    <div id="ledger"></div>
-   </div>
-   <div id="below"></div>
-  </div>
-  <div class="card next" id="next"></div>
-  <details class="card set plain" id="settings" open>
-   <summary><span class="ctl-label" style="margin:0">Settings</span><span class="sumtxt" id="sumtxt"></span><svg aria-hidden="true"><use href="#chev"/></svg></summary>
-   <div class="inner">
-    <div class="ctl-label" id="surface-label">Surface paint</div>
-    <div class="modes" role="radiogroup" aria-labelledby="surface-label">
-     <label class="mode"><input type="radio" name="surface" value="paint" checked><svg aria-hidden="true"><use href="#m-cut"/></svg><b>Cut</b><span>Cut along the border; flat paint stays painted.</span></label>
-     <label class="mode"><input type="radio" name="surface" value="raise"><svg aria-hidden="true"><use href="#m-raise"/></svg><b>Raise</b><span>Surface paint becomes a part on top.</span></label>
-     <label class="mode"><input type="radio" name="surface" value="inlay"><svg aria-hidden="true"><use href="#m-inlay"/></svg><b>Inlay</b><span>Sinks in, flush; engravings filled.</span></label>
+<div class="app" id="tab">
+  <section class="stage" id="stage" aria-label="Model">
+    <canvas id="view"></canvas>
+    <div id="labels" aria-hidden="true"></div>
+    <div class="empty" id="empty"></div>
+    <p class="picked" id="picked" role="status" hidden></p>
+    <div class="stagebar" id="stagebar" hidden>
+      <label for="apart" id="apartlow">Together</label>
+      <input id="apart" type="range" min="0" max="100" value="0" aria-label="Pull the parts apart">
+      <span id="aparthigh">Apart</span>
+      <button class="btn" id="home">Reset view</button>
     </div>
-    <div class="line"><div><label for="thick"><b>Thickness</b></label><small>For Raise and Inlay</small></div>
-     <div class="unit"><input id="thick" type="number" step="0.1" min="0.2" max="5" value="0.6" disabled><span>mm</span></div></div>
-    <div class="line"><div><label for="joints"><b>Take out buried parts whole</b></label><small>A ball sunk past its middle comes out whole; the base is cut through it.</small></div>
-     <span class="tg"><input type="checkbox" id="joints"><span></span></span></div>
-    <div class="line"><div><label for="dowels"><b>Dowel joints</b></label><small>Matching holes where a color part sits on the base, and 3 mm dowels to press in.</small></div>
-     <select id="dowels" style="width:104px;flex:none"><option value="off">Off</option><option value="snug">Snug</option><option value="normal" selected>Normal</option><option value="loose">Loose</option></select></div>
-    <div class="line"><div><label for="flat"><b>Lay color parts flat</b></label><small>Turns each color part to print on the face that met the base.</small></div>
-     <span class="tg"><input type="checkbox" id="flat" checked><span></span></span></div>
-    <div class="line"><div><label for="plate"><b>Add parts to the plate</b></label></div>
-     <span class="tg"><input type="checkbox" id="plate" checked><span></span></span></div>
-   </div>
-  </details>
-  <div class="acts"><button class="go" id="go" disabled>Split</button><button class="ghost" id="cancel" disabled>Cancel</button></div>
- </div>
+  </section>
+  <aside class="side">
+    <div class="top"><img src="data:image/svg+xml;base64,__ICON__" alt="">
+      <select id="obj" aria-label="Painted object"></select>
+      <button class="btn" id="refresh" title="Look at the plate again" aria-label="Look at the plate again">↻</button>
+    </div>
+    <div class="scroll">
+      <section class="part">
+        <h2 id="colorshead">Colors</h2>
+        <div id="ledger"></div>
+      </section>
+      <section class="part" id="cutting">
+        <details id="settings">
+          <summary>How to cut <span id="sumtxt"></span></summary>
+          <fieldset class="modes" aria-label="What to do with each color">
+            <label><input type="radio" name="surface" value="paint" checked><svg viewBox="0 0 150 44"><use href="#m-cut"/></svg>Cut out</label>
+            <label><input type="radio" name="surface" value="raise"><svg viewBox="0 0 150 44"><use href="#m-raise"/></svg>Raise</label>
+            <label><input type="radio" name="surface" value="inlay"><svg viewBox="0 0 150 44"><use href="#m-inlay"/></svg>Inlay</label>
+          </fieldset>
+          <p class="quiet" id="modetext"></p>
+          <label class="set"><span>Thickness of raised or inlaid color, mm</span><input id="thick" type="number" min="0.2" max="5" step="0.1" value="0.6"></label>
+          <label class="set"><span>Dowels</span><select id="dowels"><option value="off">None</option><option value="snug">Snug</option><option value="normal" selected>Normal</option><option value="loose">Loose</option></select></label>
+          <label class="set"><span>Lay color parts flat<small>Turn each part onto its best side for printing</small></span><input id="flat" type="checkbox" checked></label>
+          <label class="set"><span>Take out buried parts whole<small>For ball joints and pins modeled inside the body</small></span><input id="joints" type="checkbox"></label>
+        </details>
+        <div id="below"></div>
+      </section>
+      <div id="next"></div>
+    </div>
+  </aside>
 </div>
 <script>
+__VIEWER__
+</script>
+<script>
+"use strict";
+const SCAN_AGAIN_MS = 5000;
+const LOOK_AGAIN_MS = [3000, 8000, 20000];
+const PULL_APART_MS = 900;
+const PULL_APART_TO = 0.6;
+const WORTH_SAYING = 0.02;
+const WARNINGS_SHOWN = 3;
+const CHIPS_SHOWN = 24;
+const LOOSE_NAMED = 6;
+const PLATE_CHANGES_FILAMENT = "Some paint stays on this plate, so it changes filament while it prints.";
+
+const S = {busy: false, seq: 0, key: null, ledger: null, known: [], overtaken: null, reading: false, scanError: "", result: null, progress: null,
+  error: "", lastScan: 0, wantScan: false, force: false, none: false, advice: null, applying: false, adviceError: "",
+  all: [], shown: null, incoming: null, sceneError: "", picked: null, ready: null, landing: false, landed: null, madeWith: "", allNotes: false};
+
 const $ = id => document.getElementById(id);
 const post = m => window.orca.postMessage(m);
-const SCAN_AGAIN_MS = 5000;  // returning to the tab reads the colors again, at most this often
-const S = {busy: false, seq: 0, key: null, ledger: null, reading: false, scanError: "", result: null,
-           progress: null, error: "", lastScan: 0, wantScan: false, force: false, none: false,
-           advice: null, applying: false, adviceError: ""};
-
-const mode = () => document.querySelector('input[name="surface"]:checked').value;
-const thick = () => parseFloat($("thick").value);
-const name = () => { const o = $("obj").selectedOptions[0]; return o ? o.textContent : ""; };
-const key = () => $("obj").value + ":" + name();
 function el(tag, cls, text) {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined) e.textContent = text;
-  return e;
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
 }
-const plural = (n, word) => n + " " + word + (n === 1 ? "" : "s");
+function button(text, cls, act) {
+  const node = el("button", "btn " + (cls || ""), text);
+  node.type = "button";
+  node.onclick = act;
+  return node;
+}
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + "s"}`;
+const name = () => $("obj").selectedOptions[0] ? $("obj").selectedOptions[0].text : "";
+const key = () => $("obj").value + "|" + name();
+const mode = () => document.querySelector("input[name=surface]:checked").value;
+const thick = () => parseFloat($("thick").value);
+const settingsNow = () => [mode(), mode() === "paint" ? "" : thick(), $("dowels").value, $("flat").checked, $("joints").checked].join();
+const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-function swatchRow(rowName, sub, c, to) {
-  const row = el("div", "lrow"), from = el("div", "from");
-  const sw = el("span", "sw");
-  if (c.color) sw.style.background = c.color;
-  sw.title = c.color || "Color not known";
-  const text = el("div", "text");
-  text.appendChild(el("div", "name", rowName));
-  if (sub) text.appendChild(el("div", "sub2", sub));
-  from.append(sw, text);
-  if (c.share !== undefined) {
-    const bar = el("div", "bar"), fill = el("i");
-    fill.style.width = Math.min(c.share, 100) + "%";
-    if (c.color) fill.style.background = c.color;
-    bar.appendChild(fill);
-    const pct = el("div", "pct num");
-    pct.appendChild(el("b", null, c.share < 0.05 ? "<0.1%" : c.share.toFixed(1) + "%"));
-    pct.append(" of surface");
-    from.append(bar, pct);
-  }
-  row.append(from, el("div", "seam"), to);
-  return row;
-}
-function toCell(l1, l2, extra) {
-  const to = el("div", "to"), first = el("div", "l1 num", l1);
-  if (extra) first.appendChild(el("span", null, " · " + extra));
-  to.appendChild(first);
-  if (l2) to.appendChild(el("div", "l2", l2));
-  return to;
-}
-const baseSub = b => "Filament " + b.filament + (b.preset ? " · " + b.preset : "");
-function partCell(p) {
-  const pieces = plural(p.pieces, "piece");
-  return toCell("Part written", p.file, pieces + " · " + Math.round(p.volume).toLocaleString("en-US") + " mm³");
-}
-function attempt() {
-  const m = mode();
-  if (m === "paint") return "Along its paint border";
-  const t = isFinite(thick()) ? thick() + " mm" : "";
-  return m === "raise" ? "Sharp borders cut; surface paint raised " + t : "Sharp borders cut; surface paint inlaid " + t;
-}
-
-function renderLedger() {
-  const box = $("ledger"), below = $("below");
-  box.innerHTML = ""; below.innerHTML = "";
-  const r = S.result;
-  const shown = (r && r.name) || name();  // a result stays about the object that was split
-  $("head-from").textContent = shown ? "Colors found on " + shown : "Colors found";
-  if (r) {
-    const stayed = r.found.filter(c => c.outcome !== "part").length;
-    $("head-to").textContent = plural(r.parts.length, "part") + " written" +
-      (stayed ? ", " + plural(stayed, "filament") + " stayed painted" : "");
-    const used = new Set();
-    const base = r.parts.find(p => p.filament === null);
-    if (base) used.add(base);
-    box.appendChild(swatchRow("Base", baseSub(r.base), r.base,
-      base ? partCell(base) : toCell("No base part", "Nothing was left once the colors were cut away")));
-    for (const c of r.found) {
-      const part = r.parts.find(p => p.filament === c.filament);
-      if (part) used.add(part);
-      box.appendChild(swatchRow("Filament " + c.filament, c.preset, c, part && c.outcome === "part"
-        ? partCell(part) : toCell("Stayed painted", "No part was written for this filament")));
-    }
-    for (const p of r.parts.filter(p => !used.has(p)))  // a part on a filament not painted as such
-      box.appendChild(swatchRow(p.label, p.preset, {color: p.color}, partCell(p)));
-    renderNotes(below, r.warnings || []);
-    return;
-  }
-  $("head-to").textContent = S.ledger ? "What Color Split will try" : "";
-  if (S.none) {
-    box.appendChild(el("div", "blank", "No object on the plate has color painting. Paint one with the color painting tool, then press ↻."));
-  } else if (S.ledger) {
-    const b = S.ledger.base;
-    box.appendChild(swatchRow("Base", baseSub(b), b, toCell("Base part", "What is left once the colors are cut away")));
-    for (const c of S.ledger.colors)
-      box.appendChild(swatchRow("Filament " + c.filament, c.preset, c, toCell("Try to cut out as a part", attempt())));
-    const note = el("div", "note");
-    if (S.ledger.colors.length) {
-      note.appendChild(el("b", null, "Not every color can become a part. "));
-      note.append(mode() === "paint"
-        ? "Smooth flat paint that encloses no volume, and colors too thin to stand alone, such as a pupil on an eye, stay painted on their neighbor. You will see which ones after the split."
-        : "Paint that cannot be cut or built safely stays painted on the base. You will see which ones after the split.");
-    } else {
-      note.append("This object has only its base filament, so there is no other color to split off.");
-    }
-    below.appendChild(note);
-  } else if (S.scanError) {
-    box.appendChild(el("div", "blank", S.scanError));
-  } else if (S.busy) {
-    box.appendChild(el("div", "blank", "The colors appear here when the split is done."));
-  } else if (S.reading) {
-    box.appendChild(el("div", "blank", "Reading colors of " + name() + "…"));
-  }
-}
-
-const RANK = /could not|stay painted|nothing to split/i;
-function renderNotes(parent, warnings) {
-  if (!warnings.length) return;
-  const text = w => { const s = w.replace(/^color (\d+)/i, "Filament $1"); return s.charAt(0).toUpperCase() + s.slice(1); };
-  const ranked = [...warnings.filter(w => RANK.test(w)), ...warnings.filter(w => !RANK.test(w))].map(text);
-  const note = el("div", "note notes");
-  note.appendChild(el("h3", null, "Notes from the split (" + ranked.length + ")"));
-  const list = items => { const ul = el("ul"); items.forEach(t => ul.appendChild(el("li", null, t))); return ul; };
-  note.appendChild(list(ranked.slice(0, 3)));
-  if (ranked.length > 3) {
-    const more = el("details");
-    more.appendChild(el("summary", null, "Show all " + ranked.length));
-    more.appendChild(list(ranked.slice(3)));
-    note.appendChild(more);
-  }
-  parent.appendChild(note);
-}
-
-function stepList(items) {
-  const ul = el("ul", "steps");
-  for (const item of items) {
-    const li = el("li");
-    item.forEach(bit => li.append(bit.b ? el("b", null, bit.b) : bit));
-    ul.appendChild(li);
-  }
-  return ul;
-}
-// What is left to do once the parts are on the plate. OrcaSlicer centers them on the bed:
-// imported as geometry they lie on the original, opened as a project they replace it.
-function plateSteps(laidFlat) {
-  return [[{b: "Delete the original"}, " if it is still on the plate, so only the parts print. They lie on top of it; the object list shows it."],
-          laidFlat ? [{b: "Slice"}, ", after ", {b: "Arrange"}, " (A) if other objects share the plate."]
-                   : [{b: "Lay each part flat"}, " (Lay on face, F), ", {b: "Arrange"}, " (A), then slice."],
-          [{b: "Save the project"}, " to keep the parts."]];
-}
-function openFolderButton() {
-  const b = el("button", "ghost wide", "Open folder");
-  b.onclick = () => post({type: "open_folder"});
-  return b;
-}
-function renderNext() {
-  const c = $("next");
-  c.innerHTML = "";
-  if (S.error) c.appendChild(el("div", "alert", S.error));
-  if (S.busy && S.progress) {
-    const p = S.progress, total = Math.max(p.total, 1);
-    c.appendChild(el("div", "done", "Splitting " + name()));
-    const msg = p.message.charAt(0).toUpperCase() + p.message.slice(1);
-    c.appendChild(el("div", null, "Step " + Math.min(p.step + 1, total) + " of " + total + ": " + msg + "…"));
-    const bar = el("div", "pbar"), fill = el("i");
-    fill.style.width = Math.round(100 * p.step / total) + "%";
-    bar.appendChild(fill); c.appendChild(bar);
-    return;
-  }
-  const r = S.result;
-  if (r && r.added) {
-    c.appendChild(el("div", "done", "Added to the plate"));
-    c.appendChild(el("div", null, "Each part its own object on its own filament, set out in rows"
-      + (r.laid_flat ? ", color parts laid flat" : "") + ". Not saved yet."));
-    c.appendChild(stepList(plateSteps(r.laid_flat)));
-  } else if (r) {
-    c.appendChild(el("div", "done", "Parts written, not on the plate"));
-    c.appendChild(r.hint && r.hint.length
-      ? stepList(r.hint.map(h => [h]))
-      : r.project ? stepList([[{b: "File → Import → Import 3MF/STL"}, " (Ctrl+I)"],
-                              ["Choose ", {b: r.project}, " in the output folder. Each part arrives as its own object, on its own filament."]])
-                  : el("div"));
-  }
-  if (r) {
-    c.appendChild(el("div", "path", "Output folder: " + r.folder));
-    c.appendChild(openFolderButton());
-    renderAdvice(c);
-    return;
-  }
-  c.appendChild(el("h2", null, "What Split does"));
-  const ol = el("ol"), obj = name() || "the object";
-  const first = mode() === "paint" ? "Tries to cut " + obj + " along its color borders."
-    : "Tries to cut " + obj + " along its sharp color borders and turns surface paint into " + (mode() === "raise" ? "raised" : "inlaid") + " parts.";
-  ol.appendChild(el("li", null, first));
-  if ($("dowels").value !== "off")
-    ol.appendChild(el("li", null, "Drills matching holes where a color part sits on the base and adds 3 mm dowels to join them."));
-  ol.appendChild(el("li", null, "Writes each part to the output folder."));
-  ol.appendChild(el("li", null, $("plate").checked
-    ? "Adds each part to the plate as its own object, on its own filament"
-      + ($("flat").checked ? ", color parts laid flat." : ".")
-      + " If OrcaSlicer asks how to load them, choose Import geometry only to keep your project."
-    : "Leaves them there, for you to import."));
-  c.appendChild(ol);
-}
-// Print settings the split makes wrong, each with an Apply that asks yes/no in Orca first.
-function renderAdvice(parent) {
-  const a = S.advice;
-  if (!a || (!a.rows.length && !S.adviceError)) return;
-  const box = el("div", "advice");
-  box.appendChild(el("h2", null, "Print settings"));
-  if (S.adviceError) box.appendChild(el("div", "alert", S.adviceError));
-  a.rows.forEach((row, i) => {
-    const r = el("div", "sug");
-    const what = el("div");
-    what.append(el("b", null, row.label), " " + row.before + " → " + row.after);
-    r.appendChild(what);
-    const b = el("button", "ghost", "Apply");
-    b.id = "apply-" + i;
-    b.disabled = S.applying || S.busy;
-    b.onclick = () => {
-      S.applying = true; S.adviceError = ""; renderNext();
-      post({type: "apply_suggestion", index: i, key: row.key});
-    };
-    r.appendChild(b);
-    r.appendChild(el("div", "why", row.reason));
-    box.appendChild(r);
-  });
-  if (a.rows.length) box.appendChild(el("div", "path", "Changes process preset " + a.preset + "."));
-  parent.appendChild(box);
-}
-function settingsSummary() {
-  const m = mode();
-  return [m === "paint" ? "Cut" : (m === "raise" ? "Raise " : "Inlay ") + thick() + " mm",
-          $("joints").checked ? "buried parts out whole" : "buried parts stay",
-          $("dowels").value === "off" ? "no dowels" : $("dowels").value + " dowels",
-          $("plate").checked ? "add to plate" : "keep off the plate"].join(" · ");
-}
-function renderChrome() {
-  const has = $("obj").options.length > 0;
-  $("go").disabled = S.busy || !has;
-  $("go").textContent = S.busy ? "Splitting…" : (has ? "Split " + name() : "Split");
-  $("go").classList.toggle("again", !!S.result);
-  $("cancel").disabled = !S.busy;
-  $("refresh").disabled = S.busy;
-  $("obj").disabled = S.busy;
-  $("thick").disabled = mode() === "paint";
-  $("sumtxt").textContent = settingsSummary();
-  $("tab").classList.toggle("finished", !!S.result);
-}
-function render() { renderLedger(); renderNext(); renderChrome(); }
-function showSettings(openIt) {
-  $("settings").classList.toggle("plain", openIt);
-  $("settings").open = openIt;
-}
-function optionsChanged() {
-  if (!S.result) { renderLedger(); renderNext(); }
-  renderChrome();
-}
-
-function scan() {
-  if (S.busy || !$("obj").options.length) return;
-  S.key = key(); S.reading = true; S.scanError = ""; S.lastScan = Date.now();
-  post({type: "scan", index: parseInt($("obj").value, 10), seq: ++S.seq});
-}
-function forget() { S.advice = null; S.adviceError = ""; S.result = null; S.ledger = null; S.scanError = ""; S.error = ""; showSettings(true); }
-// Whether an object on the plate is the one the result `r` split, or one of the parts it gave.
+/* ---- what belongs to this split ---- */
 function fromResult(r, objectName) {
   if (objectName === r.name) return true;
+  if ((r.pieces || []).some(p => p.name === objectName)) return true;
   return r.parts.some(p => {
     const stem = p.file.replace(/\.stl$/i, "");
     return objectName === stem || objectName.startsWith(stem + "_");
   });
 }
-// What a fresh object list does to the tab: "clear", "rescan" or "keep". The result card and
-// its print-setting suggestions must survive the parts arriving: OrcaSlicer's 3MF dialog can
-// hold the scene empty for a moment, and opened as a project the parts replace the plate, so
-// the list changes although it still holds nothing but the split object and its parts.
 function objectsAction(s, empty, changed, onlyResultObjects) {
   if (empty) return s.result ? "keep" : "clear";
   if (s.busy) return "keep";
   if (s.force) return "rescan";
   return changed && !(s.result && onlyResultObjects) ? "rescan" : "keep";
 }
+function whatLanded(r, objectNames) {
+  const parts = objectNames.some(n => n !== r.name && fromResult(r, n));
+  if (!parts) return "nothing";
+  return objectNames.includes(r.name) ? "beside" : "alone";
+}
 
-window.orca.onMessage(m => {
-  if (!m) return;
-  if (m.type === "objects") {
-    const keep = $("obj").value;
-    $("obj").innerHTML = "";
-    for (const o of m.objects) { const opt = el("option", null, o.name); opt.value = o.index; $("obj").appendChild(opt); }
-    if ([...$("obj").options].some(o => o.value === keep)) $("obj").value = keep;
-    S.none = !m.objects.length;
-    const onlyResultObjects = !!S.result && m.objects.every(o => fromResult(S.result, o.name));
-    const action = objectsAction(S, S.none, key() !== S.key, onlyResultObjects);
-    if (action === "clear") { forget(); S.key = null; S.reading = false; }
-    else if (action === "rescan") { forget(); scan(); }
-    else if (S.wantScan && !S.result && !S.busy && Date.now() - S.lastScan > SCAN_AGAIN_MS) scan();
-    S.force = S.wantScan = false;
-    render();
-  } else if (m.type === "colors" || m.type === "scan_error") {
-    if (m.seq !== S.seq) return;  // an answer to a question no longer asked
-    S.reading = false; S.lastScan = Date.now();
-    if (m.type === "colors") { S.ledger = m; S.scanError = ""; }
-    else { S.ledger = null; S.scanError = m.message; }
-    render();
-  } else if (m.type === "progress") {
-    S.progress = m;
-    renderNext();
-  } else if (m.type === "done") {
-    S.busy = false; S.progress = null; S.result = m;
-    showSettings(false);
-    render();
-    S.advice = null; S.adviceError = "";
-    post({type: "advice"});
-    setTimeout(() => post({type: "refresh"}), 3000);  // the new object in the list
-  } else if (m.type === "advice") {
-    S.advice = m;
-    renderNext();
-  } else if (m.type === "applied") {
-    S.applying = false;
-    post({type: "advice"});  // the applied row goes; the list is read from the preset again
-  } else if (m.type === "apply_canceled" || m.type === "apply_error") {
-    S.applying = false;
-    S.adviceError = m.type === "apply_error" ? m.text : "";
-    post({type: "advice"});
-  } else if (m.type === "error") {
-    S.busy = false; S.progress = null; S.error = m.message;
-    render();
+/* ---- colors ---- */
+function knownColors(s) {
+  const from = s.result || s.ledger;
+  return from ? [from.base, ...(s.result ? s.result.found : s.ledger.colors)].filter(Boolean) : s.known;
+}
+function isCurrentReading(s, seq) {
+  return seq === s.seq || seq === s.overtaken;
+}
+function colorOf(filament) {
+  const rows = S.ledger ? [S.ledger.base, ...S.ledger.colors].concat(knownColors(S)) : knownColors(S);
+  const row = rows.find(r => r && r.filament === filament);
+  return row && row.color ? row.color : "#9a9a9a";
+}
+function channels(css) {
+  const found = css.match(/[\d.]+/g);
+  return found ? found.map(Number) : [0, 0, 0, 0];
+}
+function paper() {
+  const style = getComputedStyle(document.body);
+  const back = channels(style.backgroundColor), ink = channels(style.color);
+  const inkIsLight = ink[0] + ink[1] + ink[2] > 382;
+  const base = back.length > 3 && back[3] === 0 ? (inkIsLight ? [45, 45, 49] : [255, 255, 255]) : back;
+  const towardInk = base.slice(0, 3).map((c, i) => Math.round(c + (ink[i] - c) * 0.06));
+  return "#" + towardInk.map(c => c.toString(16).padStart(2, "0")).join("");
+}
+
+/* ---- the model ---- */
+const viewer = createViewer($("view"), $("labels"), {colorOf, paper, onPick: number => pick(number)});
+$("stage").style.background = paper();
+
+function takeScene(m) {
+  if (m.seq !== S.seq) return;
+  if (m.type === "scene") {
+    S.incoming = {what: m.what, about: m.about, chunks: new Array(m.chunks), missing: m.chunks};
+    S.sceneError = "";
+    if (m.chunks) return;
+  } else {
+    if (!S.incoming || S.incoming.what !== m.what) return;
+    S.incoming.chunks[m.i] = m.data;
+    S.incoming.missing--;
   }
+  if (S.incoming.missing > 0 || !viewer) return;
+  const {what, about, chunks} = S.incoming;
+  S.incoming = null;
+  viewer.load(about, chunks, S.shown !== null);
+  S.shown = what;
+  S.picked = null;
+  if (what === "pieces") pullApart();
+}
+function pullApart() {
+  if (still()) { viewer.setApart(PULL_APART_TO); showApart(PULL_APART_TO); }
+  else { viewer.setApart(0); viewer.slideTo(PULL_APART_TO, PULL_APART_MS, showApart); }
+}
+function showApart(value) { $("apart").value = Math.round(value * 100); }
+function pick(number) {
+  S.picked = S.picked === number ? null : number;
+  if (viewer) viewer.highlight(S.picked);
+  render();
+}
+function pieceText(p) {
+  const what = p.kind === "base" ? "Base" : p.kind === "dowel" ? "Dowel" : `#${p.number}`;
+  const size = p.size.map(v => +v.toFixed(1)).join(" × ");
+  const lengths = p.dowels.map(v => +v.toFixed(1)).join(", ");
+  const joins = p.kind === "color" && p.dowels.length ? `, ${plural(p.dowels.length, "dowel")} (${lengths} mm)` : "";
+  return `${what}, filament ${p.filament}, ${size} mm${joins}`;
+}
+
+/* ---- talking to the plugin ---- */
+function scan() {
+  if (S.busy || !$("obj").options.length) return;
+  S.key = key(); S.reading = true; S.scanError = ""; S.lastScan = Date.now();
+  S.overtaken = null;
+  post({type: "scan", index: parseInt($("obj").value, 10), seq: ++S.seq});
+}
+function forget() {
+  Object.assign(S, {advice: null, adviceError: "", result: null, ledger: null, known: [], overtaken: null, scanError: "", error: "", shown: null,
+    incoming: null, sceneError: "", picked: null, ready: null, landing: false, landed: null, allNotes: false});
+  if (viewer) viewer.clear();
+}
+function split() {
+  if (mode() !== "paint" && !(thick() >= 0.2 && thick() <= 5)) {
+    S.error = "Thickness must be 0.2 to 5 mm.";
+    return render();
+  }
+  // A split says nothing about colors until it ends, so keep what is known and a reading still on its way.
+  Object.assign(S, {known: knownColors(S), overtaken: S.reading ? S.seq : null});
+  Object.assign(S, {busy: true, result: null, reading: false, error: "", advice: null, adviceError: "", ready: null,
+    landing: false, landed: null, picked: null, allNotes: false, madeWith: settingsNow(),
+    progress: {step: 0, total: 4, message: "starting"}});
+  if (viewer) viewer.highlight(null);
+  S.seq++;
+  post({type: "split", index: parseInt($("obj").value, 10), split_joints: $("joints").checked, surface_mode: mode(),
+    surface_thickness: thick(), dowel_fit: $("dowels").value, lay_flat: $("flat").checked, seq: S.seq});
+  render();
+}
+function splitAs(surface) {
+  document.querySelector(`input[name=surface][value=${surface}]`).checked = true;
+  split();
+}
+function land(way) {
+  S.landing = true; S.landed = null;
+  post({type: "land", way});
+  render();
+}
+function lookAgain() { for (const ms of LOOK_AGAIN_MS) setTimeout(() => post({type: "refresh"}), ms); }
+
+function takeObjects(m) {
+  const before = name(), picker = $("obj");
+  S.all = m.all || m.objects.map(o => o.name);
+  S.none = !m.objects.length;
+  if (!(S.none && S.result)) {
+    picker.replaceChildren(...m.objects.map(o => new Option(o.name, o.index)));
+    const same = [...picker.options].findIndex(o => o.text === before);
+    if (same >= 0) picker.selectedIndex = same;
+  }
+  const onlyResultObjects = !!S.result && m.objects.every(o => fromResult(S.result, o.name));
+  const action = objectsAction(S, S.none, key() !== S.key, onlyResultObjects);
+  if (action === "clear") { forget(); S.key = null; S.reading = false; }
+  else if (action === "rescan") { forget(); scan(); }
+  else if (S.wantScan && !S.result && !S.busy && Date.now() - S.lastScan > SCAN_AGAIN_MS) scan();
+  S.force = S.wantScan = false;
+}
+function stopped(error) {
+  S.busy = false; S.progress = null; S.error = error;
+  // The split outran the painted picture: ask for it again.
+  if (S.shown === null) { const keep = S.error; scan(); S.error = keep; }
+}
+const HANDLERS = {
+  objects: takeObjects,
+  colors(m) { if (isCurrentReading(S, m.seq)) { S.reading = false; S.ledger = m; } },
+  scan_error(m) { if (m.seq === S.seq) { S.reading = false; S.scanError = m.message; } },
+  scene: takeScene,
+  scene_chunk: takeScene,
+  scene_error(m) { if (m.seq === S.seq) S.sceneError = "The picture could not be drawn. The split itself is not affected."; },
+  progress(m) { if (S.busy) S.progress = m; },
+  done(m) {
+    S.busy = false; S.progress = null; S.result = m; S.error = "";
+    $("settings").open = false;
+    post({type: "advice"});
+  },
+  ready_to_land(m) { if (m.seq === S.seq) S.ready = m; },
+  landed(m) { S.landing = false; S.landed = m; if (m.sent) lookAgain(); },
+  error(m) { stopped(m.message); },
+  advice(m) { S.advice = m; },
+  applied() { S.applying = false; post({type: "advice"}); },
+  apply_canceled() { S.applying = false; post({type: "advice"}); },
+  apply_error(m) { S.applying = false; S.adviceError = m.text; post({type: "advice"}); }
+};
+window.orca.onMessage(m => {
+  const act = m && HANDLERS[m.type];
+  if (!act) return;
+  act(m);
+  render();
 });
 
-$("refresh").onclick = () => { S.force = true; post({type: "refresh"}); };
-$("cancel").onclick = () => post({type: "cancel"});
-$("obj").onchange = () => { forget(); scan(); render(); };
-document.querySelectorAll('input[name="surface"]').forEach(r => r.addEventListener("change", optionsChanged));
-for (const id of ["thick", "joints", "dowels", "flat", "plate"]) $(id).addEventListener("input", optionsChanged);
-$("go").onclick = () => {
-  S.error = "";
-  if (mode() !== "paint" && !(thick() >= 0.2 && thick() <= 5)) { S.error = "Thickness must be 0.2 to 5 mm."; renderNext(); return; }
-  S.busy = true; S.result = null; S.reading = false; S.seq++;  // a scan still running no longer counts
-  S.progress = {step: 0, total: 4, message: "starting"};
-  showSettings(true);
-  post({type: "split", index: parseInt($("obj").value, 10), split_joints: $("joints").checked,
-        surface_mode: mode(), surface_thickness: mode() === "paint" ? 0.6 : thick(),
-        dowel_fit: $("dowels").value, lay_flat: $("flat").checked, add_to_plate: $("plate").checked});
-  render();
+/* ---- drawing the side ---- */
+const MODE_TEXT = {
+  paint: "Each color is cut out along the border you painted, and the opening is closed. Paint that lies only on the surface stays on the base.",
+  raise: "Colors with a sharp border are still cut out. Paint that lies only on the surface becomes a thin plate on top of it.",
+  inlay: "Colors with a sharp border are still cut out. Paint that lies only on the surface becomes a thin plate set flush into it."
 };
+function swatch(row) {
+  const node = el("span", "sw");
+  node.style.background = row.color || "transparent";
+  return node;
+}
+/* The preset's name gives way to the parts once there are parts to point at. */
+function rowOf(row, fate, cls, pieces = []) {
+  const box = el("div", "row"), head = el("div", "head"), who = el("span", "who", `Filament ${row.filament}`);
+  if (row.preset) who.title = row.preset;
+  if (row.preset && !S.result) who.append(el("small", "", row.preset));
+  head.append(swatch(row), who);
+  if (viewer && pieces.length) head.append(chipsOf(pieces));
+  head.append(el("span", "fate " + (cls || ""), fate));
+  box.append(head);
+  return box;
+}
+function chipsOf(pieces) {
+  const box = el("div", "chips");
+  for (const p of pieces.slice(0, CHIPS_SHOWN)) {
+    const chip = el("button", "chip", p.kind === "base" ? "Show" : `#${p.number}`);
+    chip.type = "button";
+    chip.title = pieceText(p);
+    chip.setAttribute("aria-pressed", S.picked === p.number);
+    chip.onclick = () => pick(p.number);
+    box.append(chip);
+  }
+  if (pieces.length > CHIPS_SHOWN) box.append(el("small", "quiet", `and ${pieces.length - CHIPS_SHOWN} more`));
+  return box;
+}
+const asSentence = text => text[0].toUpperCase() + text.slice(1) + (/[.!?]$/.test(text) ? "" : ".");
+/* A note about one color reads "color 3: …" or "color 3 at the top: …". */
+function aboutColor(warning) {
+  const parts = /^color (\d+)(?: (at [^:]+))?: (.+)$/is.exec(warning);
+  if (!parts) return null;
+  return { filament: Number(parts[1]), text: asSentence(parts[2] ? `${parts[3]} (${parts[2]})` : parts[3]) };
+}
+function reasonsFor(filament) {
+  return S.result.warnings.map(aboutColor).filter(note => note && note.filament === filament).map(note => note.text);
+}
+function splitRow(row) {
+  const mine = S.result.pieces.filter(p => p.filament === row.filament && p.kind === "color");
+  const box = row.outcome === "part" ? rowOf(row, plural(mine.length, "part"), "", mine) : rowOf(row, "Stays painted", "stay");
+  const partly = row.outcome === "part" && row.left > WORTH_SAYING;
+  if (partly) box.append(el("p", "why", `${Math.max(1, Math.round(row.left * 100))}% of this color stays as paint on its neighbors.`));
+  if (platePainted(row.filament)) box.append(el("p", "why", PLATE_CHANGES_FILAMENT));
+  for (const reason of reasonsFor(row.filament)) box.append(el("p", "why", reason));
+  if (row.outcome !== "part" && mode() === "paint" && canSplit()) {
+    const ways = el("div", "do");
+    ways.append(button("Raise it instead", "", () => splitAs("raise")), button("Inlay it instead", "", () => splitAs("inlay")));
+    box.append(ways);
+  }
+  return box;
+}
+const platePainted = filament => S.result.plates.some(plate => plate.filament === filament && plate.swaps);
+function baseRow() {
+  const base = S.result.pieces.filter(p => p.kind === "base"), dowels = S.result.pieces.filter(p => p.kind === "dowel").length;
+  if (!base.length) {
+    const box = rowOf(S.result.base, "No base", "stay");
+    box.append(el("p", "why", "Nothing was left once the colors were cut away."));
+    return box;
+  }
+  const box = rowOf(S.result.base, dowels ? `Base, ${plural(dowels, "dowel")}` : "Base", "", base);
+  if (platePainted(S.result.base.filament)) box.append(el("p", "why", PLATE_CHANGES_FILAMENT));
+  return box;
+}
+/* Shares tell which color is large and which is a speck; decimals only add noise. */
+function shareText(share) {
+  return share < 1 ? "under 1%" : `${Math.round(share)}%`;
+}
+function drawLedger() {
+  const box = $("ledger");
+  box.replaceChildren();
+  $("colorshead").textContent = S.result ? "What each color became" : "Colors";
+  if (S.result) {
+    box.append(baseRow());
+    for (const row of S.result.found) box.append(splitRow(row));
+    return;
+  }
+  if (S.scanError) box.append(el("p", "fault", S.scanError));
+  else if (S.ledger) {
+    box.append(rowOf(S.ledger.base, "Base", "share"));
+    for (const row of S.ledger.colors) box.append(rowOf(row, shareText(row.share), "share"));
+    if (!S.ledger.colors.length) box.append(el("p", "quiet", "This object has only its base filament, so there is no other color to split off."));
+  } else if (S.busy && S.known.length) for (const row of S.known) box.append(rowOf(row, "", "share"));
+  else if (S.reading || S.busy) box.append(el("p", "quiet", `Reading colors of ${name()}…`));
+  else box.append(el("p", "quiet", "No painted object on the plate."));
+}
+const canSplit = () => !S.busy && !S.none && !!$("obj").options.length && (!S.result || name() === S.result.name)
+  && !(S.ledger && !S.ledger.colors.length);
+
+function drawBelow() {
+  const box = $("below");
+  box.replaceChildren();
+  if (S.error) box.append(Object.assign(el("p", "fault", S.error), {style: "margin-top:12px"}));
+  if (S.busy) {
+    const p = S.progress || {step: 0, total: 4, message: "working"};
+    const line = el("div", "busy"), text = p.message[0].toUpperCase() + p.message.slice(1);
+    const cancel = button("Cancel", "", () => { cancel.disabled = true; post({type: "cancel"}); });
+    cancel.id = "cancel";
+    line.append(el("p", "", p.step ? `Step ${Math.floor(p.step)} of ${p.total}: ${text}…` : `${text}…`), cancel);
+    line.style.marginTop = "12px";
+    const bar = el("div", "bar"), fill = el("i");
+    fill.style.width = `${Math.round(100 * p.step / (p.total + 1))}%`;
+    bar.append(fill);
+    box.append(line, bar);
+    return;
+  }
+  const go = button(S.result ? "Split again" : "Split", (S.result ? "" : "main ") + "wide", split);
+  go.id = "go";
+  go.disabled = !canSplit();
+  go.style.marginTop = "12px";
+  box.append(go);
+  if (S.result && S.madeWith !== settingsNow() && canSplit())
+    box.append(el("p", "quiet", "The settings changed since this split. Split again to use them."));
+  else if (!S.result && S.ledger && S.ledger.colors.length)
+    box.append(el("p", "quiet", mode() === "paint"
+      ? "You see the parts here first. Nothing on the plate changes."
+      : "Paint that cannot be built safely stays painted. You see the parts here first."));
+}
+function drawLanding() {
+  const r = S.result, box = el("section", "part"), landed = S.landed && S.landed.sent && whatLanded(r, S.all) === "alone";
+  box.append(el("h2", "", "Print color by color"));
+  const told = landingNote();
+  if (told) box.append(told);
+  const ways = el("div", landed ? "ways again" : "ways"), wait = !S.ready || S.landing;
+  const own = el("div"), here = el("div"), onlyPlate = r.own_project === false;
+  const open = button("Open as a project", landed ? "wide" : "main wide", () => land("project"));
+  const add = button("Add to this plate", onlyPlate && !landed ? "main wide" : "wide", () => land("plate"));
+  open.id = "land-project"; add.id = "land-plate";
+  open.disabled = add.disabled = wait;
+  const ask = (choice, rest) => {
+    const line = el("p");
+    line.append("When OrcaSlicer asks, choose ", el("b", "", choice), rest);
+    return line;
+  };
+  own.append(open);
+  here.append(add);
+  if (!landed) {
+    own.append(ask("Open as project", `. You get ${plural(r.plates.length, "plate")}, one filament on each, with your printer settings. OrcaSlicer offers to save this project first.`));
+    here.append(ask("Import geometry only", ". The parts come in next to your model, all on one plate."));
+  }
+  ways.append(...(onlyPlate ? [here] : [own, here]));
+  box.append(ways);
+  return box;
+}
+/* Version 1.4 put the parts on the plate by itself, so what a split has not done yet is said.
+   Parts of an earlier split, also those saved in a project, would print a second time. */
+function beforeLanding(r, objectNames) {
+  return whatLanded(r, objectNames) === "nothing"
+    ? "The new parts are not on the plate yet. Choose how they get there."
+    : "Parts from an earlier split are still on the plate. Delete them if you add the new ones there, or they print twice.";
+}
+/* What happened to the parts and what to do now. It stands above the buttons, because a user who comes back from the plate looks for this first. */
+function landingNote() {
+  if (S.landing) return noteOf(["Writing the file…"]);
+  const m = S.landed;
+  if (!m) return noteOf([beforeLanding(S.result, S.all)]);
+  if (!m.sent) return noteOf([m.message, m.hint].flat().filter(Boolean));
+  const state = whatLanded(S.result, S.all);
+  if (state === "alone") return noteOf(["The parts are on their own now. Slice each plate and print it with its filament."]);
+  if (state === "beside") return noteOf(m.way === "project"
+    ? [`The parts came in beside ${S.result.name}, on one plate. To get one plate per filament, press “Open as a project” again and choose “Open as project”.`]
+    : [`The parts are on the plate. Delete ${S.result.name} before you slice, or it prints too.`]);
+  return noteOf([m.message || "Sent to OrcaSlicer. Answer its question to finish."]);
+}
+function noteOf(lines) {
+  const box = el("div", "note");
+  box.setAttribute("role", "status");
+  for (const line of lines) box.append(el("p", "", line));
+  return box;
+}
+/* Parts too small for a dowel are easy to lose and easy to think of as a fault, so they are named. */
+function glueText(r) {
+  const parts = r.pieces.filter(p => p.kind === "color"), loose = parts.filter(p => !p.dowels.length);
+  if (!loose.length) return "";
+  if (loose.length === parts.length) return "No part has a dowel, so each one needs a drop of glue.";
+  const names = loose.length > LOOSE_NAMED ? [`${loose.length} parts`] : loose.map(p => `#${p.number}`);
+  const said = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
+  return loose.length > 1 ? `${said} have no dowel. A drop of glue holds them.` : `${said} has no dowel. A drop of glue holds it.`;
+}
+function drawTogether() {
+  const r = S.result, box = el("section", "part"), links = el("div", "links");
+  const dowels = r.pieces.filter(p => p.kind === "dowel").length;
+  box.append(el("h2", "", "Put it together"));
+  box.append(el("p", "quiet", dowels
+    ? "The guide shows where each numbered part goes and which dowel holds it. It opens in your browser and prints on paper."
+    : "The guide shows where each numbered part goes. It opens in your browser and prints on paper."));
+  const glue = glueText(r);
+  if (glue) box.append(el("p", "quiet", glue));
+  if (S.ready && S.ready.guide) {
+    const guide = button("Open assembly guide", "", () => post({type: "open_guide"}));
+    guide.id = "guide";
+    guide.style.marginTop = "10px";
+    box.append(guide);
+  }
+  links.append(Object.assign(button("Open the folder with the STL files", "plain", () => post({type: "open_folder"})), {title: r.folder}));
+  box.append(links);
+  return box;
+}
+/* Whether anything about to be sliced changes filament mid-print: only then is a tower worth it. */
+function changesFilament(r, landed) {
+  const allOnOnePlate = !!landed && landed.sent && landed.way === "plate";
+  return allOnOnePlate || r.plates.some(plate => plate.swaps);
+}
+function drawAdvice() {
+  const a = S.advice;
+  if (!a || !a.rows || !a.rows.length || !changesFilament(S.result, S.landed)) return null;
+  const box = el("section", "part"), table = el("table");
+  box.append(el("h2", "", "Print settings"));
+  if (S.adviceError) box.append(el("p", "fault", S.adviceError));
+  a.rows.forEach((row, i) => {
+    const line = el("tr"), what = el("td", "", `${row.label}: ${row.before} → ${row.after}`), act = el("td");
+    if (row.reason) what.append(el("small", "", row.reason));
+    if (row.key) {
+      const apply = button("Apply", "", () => { S.applying = true; S.adviceError = ""; post({type: "apply_suggestion", index: i, key: row.key}); render(); });
+      apply.id = `apply-${i}`;
+      apply.disabled = S.applying;
+      act.append(apply);
+    }
+    line.append(what, act);
+    table.append(line);
+  });
+  box.append(table);
+  if (a.preset) box.append(el("p", "quiet", `Changes process preset ${a.preset}.`));
+  return box;
+}
+function drawNotes() {
+  const rest = S.result.warnings.filter(w => !aboutColor(w));
+  if (!rest.length) return null;
+  const box = el("section", "part");
+  box.append(el("h2", "", "About the cut"));
+  for (const w of S.allNotes ? rest : rest.slice(0, WARNINGS_SHOWN)) box.append(el("p", "quiet", asSentence(w)));
+  if (!S.allNotes && rest.length > WARNINGS_SHOWN)
+    box.append(button(`Show all ${rest.length}`, "plain", () => { S.allNotes = true; render(); }));
+  return box;
+}
+function drawNext() {
+  const made = S.result && S.result.pieces.some(p => p.kind === "color");
+  const sections = !S.result ? [] : made ? [drawLanding(), drawTogether(), drawAdvice(), drawNotes()] : [drawNotes()];
+  $("next").replaceChildren(...sections.filter(Boolean));
+  placeCutting();
+}
+/* Before a split the settings lead to the button. After it they are only for a second try,
+   so what to do with the parts comes first. Moving "next" keeps the focus in the settings. */
+function placeCutting() {
+  const next = $("next"), cutting = $("cutting");
+  if (S.result && next.nextElementSibling !== cutting) cutting.before(next);
+  else if (!S.result && next.previousElementSibling !== cutting) cutting.after(next);
+}
+
+/* ---- drawing the stage ---- */
+function emptyStage() {
+  if (S.none && !S.result) {
+    const steps = el("ol");
+    for (const text of ["In Prepare, select your model and open Color Painting in the toolbar above it.",
+      "Paint each area with the filament it should be printed in.", "Come back here. The model shows up by itself."]) steps.append(el("li", "", text));
+    return [el("h2", "", "Paint a model first"), steps];
+  }
+  if (S.shown) return [];
+  if (!viewer) return [el("p", "", "This computer cannot draw the 3D view. Splitting works without it.")];
+  if (S.sceneError) return [el("p", "", S.sceneError)];
+  return S.reading || S.incoming || S.ledger ? [el("p", "", `Reading ${name()}…`)] : [];
+}
+function drawStage() {
+  const said = emptyStage(), pieces = S.result ? S.result.pieces : [];
+  $("empty").replaceChildren(...said);
+  $("empty").hidden = !said.length;
+  $("stagebar").hidden = !S.shown;
+  for (const id of ["apart", "apartlow", "aparthigh"]) $(id).hidden = S.shown !== "pieces";
+  const picked = pieces.find(p => p.number === S.picked);
+  $("picked").hidden = !picked;
+  if (picked) $("picked").textContent = pieceText(picked);
+}
+function drawSettings() {
+  const surface = mode();
+  $("thick").disabled = surface === "paint";
+  $("modetext").textContent = MODE_TEXT[surface];
+  const words = [{paint: "Cut out", raise: `Raise ${thick()} mm`, inlay: `Inlay ${thick()} mm`}[surface]];
+  words.push($("dowels").value === "off" ? "no dowels" : `${$("dowels").value} dowels`);
+  if (!$("flat").checked) words.push("not turned");
+  if ($("joints").checked) words.push("buried parts whole");
+  $("sumtxt").textContent = words.join(", ");
+  for (const input of $("settings").querySelectorAll("input,select")) if (input.id !== "thick") input.disabled = S.busy;
+  $("obj").disabled = $("refresh").disabled = S.busy;
+}
+// OrcaSlicer hands over its theme's colors but not whether it is a dark one. Dark text means a light
+// theme; the browser then draws the scrollbar and the slider's track to match.
+function isDark(color) {
+  const [red, green, blue] = color.match(/[\d.]+/g).map(Number);
+  return (red + green + blue) / 3 < 128;
+}
+function render() {
+  drawSettings(); drawLedger(); drawBelow(); drawNext(); drawStage();
+}
+
+$("settings").addEventListener("input", render);
+$("settings").addEventListener("change", render);
+$("refresh").onclick = () => { S.force = true; post({type: "refresh"}); };
+$("obj").onchange = () => { forget(); scan(); render(); };
+$("apart").oninput = () => viewer.setApart($("apart").value / 100);
+$("home").onclick = () => viewer.home();
 window.addEventListener("focus", () => { if (!S.busy) { S.wantScan = true; post({type: "refresh"}); } });
 render();
 post({type: "refresh"});
-</script></body></html>
+document.documentElement.style.colorScheme = isDark(getComputedStyle(document.body).color) ? "light" : "dark";
+</script>
+</body>
+</html>

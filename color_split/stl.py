@@ -36,3 +36,10 @@ def read_stl(path) -> tuple[np.ndarray, np.ndarray]:
     corners = records["corners"].astype(np.float64).reshape(-1, 3)
     V, inverse = np.unique(corners, axis=0, return_inverse=True)
     return V, inverse.reshape(-1, 3)
+
+
+def mesh_volume(V, F) -> float:
+    corners = np.asarray(V, dtype=np.float64)[np.asarray(F, dtype=np.int64).reshape(-1, 3)]
+    corners = corners - corners.reshape(-1, 3).mean(axis=0)
+    return float(np.einsum("ij,ij->i", corners[:, 0], np.cross(corners[:, 1], corners[:, 2])).sum()
+                 / 6)

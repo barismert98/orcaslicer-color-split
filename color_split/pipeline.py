@@ -9,15 +9,19 @@ from pathlib import Path
 
 import numpy as np
 
-from . import basepaint, dowels, orient, paint, paintfix, project3mf, solids, surface, threemf
+from . import (basepaint, dowels, notes, orient, paint, paintfix, pieces, project3mf, slivers,
+               solids, surface, threemf)
+from .pieces import Piece
 from .solids import Cancelled, ExportError
-from .stl import write_stl
+from .stl import mesh_volume, write_stl
 
 __all__ = ["Cancelled", "ExportError", "Scan", "Summary", "run", "scan"]
 
+STEPS = 4                  # decoding, cutting, dowels, writing; ``progress`` counts from 0
 DOWELS_OFF = "off"         # the dowel fit that drills no holes
 PART_GAP_MM = 5.0          # between neighboring parts, so OrcaSlicer sees them as apart
 BED_MARGIN_MM = 10.0       # kept free at each side of the bed when the parts are set in rows
+_PRINT_ORDER = {pieces.BASE: 0, pieces.COLOUR: 1, pieces.DOWEL: 2}
 DEFAULT_ROW_WIDTH_MM = 160.0  # a row of parts when the bed's width is not known
 
 
@@ -32,6 +36,8 @@ class Summary:
     pieces: dict[str, int] = field(default_factory=dict)  # file name -> separate pieces
     base: int = 1  # the object's own filament
     shares: dict[int, float] = field(default_factory=dict)  # filament -> percent of the surface
+    parts: list[Piece] = field(default_factory=list)  # everything to print, one by one
+    surface: float = 0.0  # mm^2 of the whole painted model
 
 
 @dataclass
@@ -39,6 +45,8 @@ class Scan:
     name: str
     base: int
     shares: dict[int, float]  # filament -> percent of the surface
+    leaves: np.ndarray        # the painted surface as triangles, each on one filament
+    states: np.ndarray
 
 
 def paint_area(corners) -> float:
@@ -68,11 +76,37 @@ def scan(threemf_path, index: int) -> Scan:
     """Which filaments object ``index`` is painted with, and how much of its surface each has."""
     obj = threemf.read_object(threemf_path, index)
     leaves, states, _ = _decoded(obj)
-    return Scan(obj.name, obj.extruder, surface_shares(leaves, states))
+    return Scan(obj.name, obj.extruder, surface_shares(leaves, states), leaves, states)
+
+
+def _piece(stem: str, is_colour: bool, is_base: bool, V, F, extruder: int, codes,
+           joints: pieces.Joints) -> Piece:
+    """The record of one separate piece, named and numbered, lying as it was cut."""
+    kind, number, pull, lengths, assembled = pieces.BASE, 0, np.zeros(3), [], V
+    if is_colour:
+        kind = pieces.COLOUR
+        number, joint = joints.take(extruder, V)
+        pull, lengths = joint.pull, [2 * dowel.depth for dowel in joint.dowels]
+    elif not is_base:
+        kind = pieces.DOWEL
+        number, dowel = joints.pin(V)
+        pull, lengths = -dowel.axis, [2 * dowel.depth]
+        assembled = pieces.dowel_in_place(V, dowel)
+    name = pieces.object_name(stem, kind, number, extruder, lengths[0] if lengths else 0.0)
+    return Piece(kind, number, project3mf.Part(name, V, F, extruder, codes), assembled, pull,
+                 mesh_volume(V, F), lengths)
 
 
 def _safe(name: str) -> str:
     return re.sub(r'[<>:"/\|?*\x00-\x1f]+', "_", name).strip(" .") or "object"
+
+
+def _needs_supports(piece: pieces.Piece, obj) -> bool:
+    """A color part is laid down here, so whether it stands is ours to settle. The base stands
+    the way the user stood the model: supports are added only if the split took its footing."""
+    if piece.kind == pieces.DOWEL or not orient.needs_supports(piece.part.V, piece.part.F):
+        return False
+    return piece.kind == pieces.COLOUR or not orient.needs_supports(obj.V, obj.F)
 
 
 def run(threemf_path, index: int, out_dir,
@@ -83,7 +117,8 @@ def run(threemf_path, index: int, out_dir,
         dowel_fit: str = "normal", bed_width: float | None = None) -> Summary:
     """Read object ``index``, split it, and write the STLs into ``out_dir``.
 
-    ``progress(step, total, message)`` returning False cancels (raises ``Canceled``);
+    ``progress(step, total, message)`` returning False cancels (raises ``Canceled``); the
+    fraction of ``step`` is how far that step is. On cancel or error
     nothing is written unless every part was built. ``orca_version`` is the running
     OrcaSlicer's version, written into the project so its import shows no notice.
     ``lay_flat`` turns each color part in the project to print lying on the bed; the STLs
@@ -98,10 +133,9 @@ def run(threemf_path, index: int, out_dir,
     lo, hi = surface.THICKNESS_RANGE
     if not lo <= surface_thickness <= hi:
         raise ValueError(f"surface paint thickness must be between {lo} and {hi} mm")
-    total = 4
 
-    def step(n: int, message: str) -> None:
-        if not progress(n, total, message):
+    def step(n: float, message: str) -> None:
+        if not progress(n, STEPS, message):
             raise Cancelled()
 
     step(0, "reading project")
@@ -110,67 +144,23 @@ def run(threemf_path, index: int, out_dir,
     step(1, "decoding paint")
     leaves, states, islands = _decoded(obj)
     summary.base, summary.shares = obj.extruder, surface_shares(leaves, states)
+    summary.surface = paint_area(leaves)
     repairs: list[str] = []
     solid = solids.object_manifold(obj.V, obj.F, repairs)
-    step(2, "building parts")
+    step(2, "looking for places to cut")
     result = solids.split(solid, leaves, states, obj.extruder,
-                          cancelled=lambda: not progress(2, total, "building parts"),
                           split_joints=split_joints, surface_mode=surface_mode,
-                          surface_thickness=surface_thickness)
-    found = result.findings
+                          surface_thickness=surface_thickness,
+                          progress=lambda done, of: step(2 + done / of, f"cutting piece {done + 1} of {of}"))
     w = summary.warnings
-    w.extend(repairs)
-    if islands:
-        w.append(f"cleaned up {islands} tiny paint island(s) left by the brush")
-    for colour, where in found.islands:
-        w.append(f"color {colour}: an unpainted patch at {where} lies inside the painted area "
-                 "and is printed in that color with it")
-    if found.snapped:
-        w.append(f"snapped {found.snapped} paint strip(s) to the edge next to them")
-    for colour, n in sorted(found.surface.items()):
-        w.append(f"color {colour}: {n} painted area(s) are surface paint (a stripe, a ring, "
-                 "a hole lining) and stay painted on the base in the split project (the STL "
-                 "has no paint); set Surface paint to Raise or Inlay to make them parts")
-    for colour, n in sorted(found.unsafe.items()):
-        w.append(f"color {colour}: {n} feature(s) could not be cut safely and stay on the base")
-    w.extend(found.notes)
-    if found.films:
-        w.append(f"cut {found.films} painted part(s) along a surface stretched across their "
-                 "border, closing the opening")
-    if result.surface_parts:
-        kind = "raised" if surface_mode == "raise" else "inlaid"
-        made = result.surface_parts - result.recess_fills
-        if made:
-            w.append(f"{made} surface-painted area(s) {kind} {surface_thickness:g} mm")
-        if result.recess_fills:
-            w.append(f"filled {result.recess_fills} painted recess(es) (engraved text, a "
-                     "pocket) flush with the surface")
-    if result.bodies:
-        w.append(f"took {result.bodies} separately modeled body(ies) painted all over as color "
-                 "parts as they are")
-    if result.balls:
-        w.append(f"took {result.balls} buried round part(s) out whole")
-    if result.held_balls:
-        w.append(f"{result.held_balls} buried painted part(s) could not be cut along their "
-                 "border and stay painted; 'Take buried parts out whole' can take round ones out "
-                 "(it cuts the base through them)")
-    if result.split_joints:
-        w.append(f"cut the base through {result.split_joints} buried part(s), so each fits "
-                 "between the two halves of its socket")
-    if result.returned:
-        w.append(f"gave {result.returned} unpainted piece(s) caught by a cut back to the base")
-    if result.crumbs:
-        w.append(f"removed {result.crumbs} crumb(s) smaller than {solids.MIN_PIECE_VOLUME} mm^3")
-    if not result.inlays and not result.held_balls:
-        w.append("nothing to split off: no painted feature stands on a sharp edge")
+    w.extend([*repairs, *notes.about_paint(islands),
+              *notes.about_split(result, surface_mode, surface_thickness)])
     joined = (dowels.unjoined(result.base, result.inlays) if dowel_fit == DOWELS_OFF
-              else dowels.join(result.base, result.inlays, dowels.FITS_MM[dowel_fit]))
+              else dowels.join(result.base, result.inlays, dowels.FITS_MM[dowel_fit],
+                               lambda n, of: step(3 + n / of,
+                                                  f"fitting dowels to piece {n + 1} of {of}")))
     result.base, result.inlays = joined.base, joined.inlays
-    if joined.count:
-        w.append(f"drilled {joined.count} dowel hole pair(s) where the color parts meet the base; "
-                 f"print the {joined.count} dowel(s) ({dowels.DOWEL_DIAMETER_MM:g} mm) and press "
-                 "them in")
-    step(3, "writing files")
+    w.extend(notes.about_dowels(joined.count))
     out_dir = Path(out_dir)
     stem = _safe(obj.name)
     colour_files = {f"{stem}_color{colour}.stl": colour for colour in sorted(result.inlays)}
@@ -178,7 +168,8 @@ def run(threemf_path, index: int, out_dir,
         (name, result.inlays[colour], colour) for name, colour in colour_files.items()]
     parts.append((f"{stem}_dowels.stl", joined.pins, obj.extruder))
     meshes = []
-    for name, m, extruder in parts:
+    for n, (name, m, extruder) in enumerate(parts):
+        step(4 + n / len(parts), "preparing the parts")
         if m.is_empty():
             continue
         V, F = solids.export_mesh(m)
@@ -193,6 +184,8 @@ def run(threemf_path, index: int, out_dir,
             on_part = replace(result.painted, states=np.where(only, result.painted.states, extruder))
             F, codes = basepaint.transfer(V, F, obj.V, obj.F, obj.codes, obj.part_extruders,
                                           on_part, extruder, verbatim=False)
+        if codes is not None and colour_files:
+            codes = slivers.removed(V, F, codes, extruder)
         meshes.append((name, (V, F), m.volume(), extruder, codes))
     out_dir.mkdir(parents=True, exist_ok=True)
     project = out_dir / f"{stem}_split.3mf"
@@ -204,24 +197,27 @@ def run(threemf_path, index: int, out_dir,
         summary.files.append(out_dir / name)
         summary.volumes[name] = volume
     # every separate piece its own part, so each can be printed (or moved) on its own
-    parts, turned = [], 0
+    joints, turned = pieces.Joints(joined.joints), 0
     for name, (V, F), _, extruder, codes in meshes:
         label = solids.edge_components(F)
-        pieces = np.unique(label)
-        summary.pieces[name] = len(pieces)
-        for n, piece in enumerate(pieces, start=1):
-            Vp, Fp = solids._compact(V, F[label == piece])
-            if lay_flat and name in colour_files:
-                flat = orient.lay_flat(Vp, Fp, result.base)
-                turned += flat is not Vp
-                Vp = flat
-            suffix = f"_{n}" if len(pieces) > 1 else ""
-            part_codes = None if codes is None else [codes[t] for t in np.flatnonzero(label == piece)]
-            parts.append(project3mf.Part(Path(name).stem + suffix, Vp, Fp, extruder, part_codes))
-    if turned:
-        w.append(f"turned {turned} color part(s) in the project to lie flat on the bed")
+        found = np.unique(label)
+        summary.pieces[name] = len(found)
+        for one in found:
+            assembled, Fp = solids._compact(V, F[label == one])
+            part_codes = None if codes is None else [codes[t] for t in np.flatnonzero(label == one)]
+            piece = _piece(stem, name in colour_files, name.endswith("_base.stl"), assembled, Fp,
+                           extruder, part_codes, joints)
+            if lay_flat and piece.kind == pieces.COLOUR:
+                piece.part.V = orient.lay_flat(assembled, Fp, result.base)
+                turned += piece.part.V is not assembled
+            piece.part.supports = _needs_supports(piece, obj)
+            summary.parts.append(piece)
+    summary.parts.sort(key=lambda p: (_PRINT_ORDER[p.kind], p.number))
+    w.extend(notes.about_turned(turned))
+    w.extend(notes.about_supports(summary.parts))
     row_width = bed_width - 2 * BED_MARGIN_MM if bed_width else DEFAULT_ROW_WIDTH_MM
-    summary.project = project3mf.write_separate(project, f"{obj.name} (split)", parts,
+    summary.project = project3mf.write_separate(project, f"{obj.name} (split)",
+                                                [p.part for p in summary.parts],
                                                 gap=PART_GAP_MM, row_width=row_width,
                                                 orca_version=orca_version)
     return summary

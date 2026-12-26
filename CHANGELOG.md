@@ -1,8 +1,58 @@
 # Changelog
 
+## 1.5.0 (2026-12-25)
+Checked in OrcaSlicer 2.5.3; the dowel fit has not been tried in a real print, and its numbers
+are those of 1.4.0.
+
+Pressing Split now shows the result first. What goes on the plate, and how, is the next step.
+
+- **See the split before anything lands.** The tab shows the model in 3D with its paint. After
+  Split, the parts come apart with a slider, each numbered; pointing at a color in the list
+  shows its part. Nothing on the plate changes until you choose how the parts come in.
+- **One plate per filament.** "Open as a project" opens the parts as a project with a named
+  plate for each filament, the base's first with the dowels on it. Print the plates one after
+  another with one spool each: no filament changes, nothing flushed. OrcaSlicer asks to save an
+  unsaved project before it opens this one.
+- **Or beside your model.** "Add to this plate" places the parts clear of the original instead
+  of on top of it, and leaves the prime tower its room. When there is no room beside what
+  stands on the plate, nothing is sent and the tab says so. After it lands, the tab says what
+  really arrived, read from OrcaSlicer's object list, and what is left to do.
+- **An assembly guide** with every split: one HTML file that opens in any browser, also on a
+  phone. It lists what to print in which filament and shows, step by step, which part goes
+  where and with which dowel. It can be printed on paper.
+- **Every color says what happens to it.** Which part it becomes, how it is joined, or why it
+  stays painted on the base. Where Raise or Inlay would make a part of it, a button next to
+  the color does it.
+- **Supports only where a part needs them.** A part that cannot stand on the bed without
+  support gets it switched on for itself. Before, such a part could stop the whole slice.
+- **About a third faster**: 20.6 s instead of 30.7 s for the sample cactus, with the same STL
+  files byte for byte. The tab names the step, counts the cuts and can cancel between them.
+- The prime tower is suggested only where filament really changes: when the parts are on one
+  plate.
+- OrcaSlicer no longer asks whether a tiny part "is in inches" when the parts join a plate.
+- Hair-thin slivers of a removed color (under 0.2 mm wide) and specks of it (under 1 mm²) no
+  longer stay painted along the seam. Each one made the slicer change filament on the base.
+  The shape of the parts does not change.
+- The setting "Add parts to the plate" is gone: the two buttons after the split replace it.
+  "Cut" for surface paint is now called "Cut out". All other settings keep their meaning.
+- **Every patch of a color is cut out.** A color painted as several separate spots on another
+  color's part (the white spots of a mushroom's red cap) was dropped: no part, and no paint on
+  the red one either. Each spot is a piece now; one that cannot be cut out stays painted,
+  also when larger patches of the same color do come out.
+- **No loose bits of the wrong color.** A thin rim or a tip that a cut leaves hanging on nothing
+  joins the color it is painted in. It used to be left in the base part.
+- The colors stay on screen while a model is split again. The tab went gray and said "No painted object
+  on the plate" until the split was done.
+- Pieces are numbered 1, 2, 3 without gaps, also where cutting leaves empty shells behind.
+- **No endless split.** A model with triangles that have no area could keep the split running
+  until the memory was full. A flat, empty shell no longer stops a whole model either.
+- **It says what the plate holds.** After a split the tab says that the new parts are not on the
+  plate yet, or that parts of an earlier split, such as those in a project saved with 1.4.0, are
+  still there and would print twice.
+
 ## 1.4.0 (2026-12-10)
-Published on GitHub as release v1.4.0. Checked in OrcaSlicer 2.5.3; the dowel fit has not been
-tried in a real print.
+Published on Orca Cloud (review: Low risk) and on GitHub as release v1.4.0. Checked in
+OrcaSlicer 2.5.3; the dowel fit has not been tried in a real print.
 
 Color Split now makes parts to print apart and join.
 

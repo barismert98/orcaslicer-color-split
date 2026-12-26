@@ -17,12 +17,14 @@ import logging.handlers
 import os
 import re
 import threading
+from dataclasses import dataclass
+from functools import partial
 from importlib import resources
 from pathlib import Path
 
 import orca
 
-from . import pipeline, plate, settings_advice
+from . import guide, landing, layout, messages, pipeline, plate, settings_advice, view
 from .pipeline import _safe
 from .solids import NotManifoldError
 from .threemf import ThreeMFError
@@ -38,6 +40,12 @@ USER_CANCELED_MARK = "was canceled"  # the host's RuntimeError text when the use
 APPLY_JOIN_TIMEOUT_SECONDS = 2.0
 APPLY_CANCELED = {"type": "apply_canceled"}
 BED_SHAPE_KEY = "printable_area"  # the bed's corners in the printer preset
+
+# The two ways the tab lands a split, and how the 3MF of each is named.
+LAND_AS_PROJECT, LAND_ON_PLATE = "project", "plate"
+LANDING_FILES = {LAND_AS_PROJECT: "plates", LAND_ON_PLATE: "parts"}
+NO_ROOM = ("There is no room beside what stands on the plate, so nothing was sent. Make room and press "
+           "“Add to this plate” again, or press “Open as a project”: it gives the parts plates of their own.")
 
 
 def _start_thread(fn) -> None:
@@ -173,19 +181,11 @@ def _filaments() -> tuple[list, list]:
     return names, colours
 
 
-def _swatch(slot: int, filaments: tuple[list, list]) -> dict:
-    names, colours = filaments
-    return {"filament": slot,
-            "preset": names[slot - 1] if 1 <= slot <= len(names) else None,
-            "color": colours[slot - 1] if 1 <= slot <= len(colours) else None}
-
-
-def _surface(slot: int, shares: dict, filaments: tuple[list, list]) -> dict:
-    return {**_swatch(slot, filaments), "share": round(shares.get(slot, 0.0), 2)}
-
-
-def _painted_colours(base: int, shares: dict, filaments: tuple[list, list]) -> list[dict]:
-    return [_surface(slot, shares, filaments) for slot in sorted(shares) if slot != base]
+def _standing() -> list[layout.Rect]:
+    """The ground every object on the plates takes, one rectangle per instance."""
+    boxes = [instance.bounding_box() for obj in orca.host.model().objects()
+             for instance in obj.instances()]
+    return [layout.Rect(box.min[0], box.min[1], box.max[0], box.max[1]) for box in boxes]
 
 
 def _export(storage_dir: Path, index: int, name: str = "project.3mf") -> tuple[Path, Path]:
@@ -211,8 +211,8 @@ def _part_rows(summary, filaments: tuple[list, list] = ([], [])) -> list[dict]:
             label = f"Filament {filament}" if filament is not None else stem
         slot = summary.base if filament is None else filament
         rows.append({"label": label, "filament": filament, "file": path.name,
-                     "color": _swatch(slot, filaments)["color"],
-                     "preset": _swatch(slot, filaments)["preset"],
+                     "color": messages.swatch(slot, filaments)["color"],
+                     "preset": messages.swatch(slot, filaments)["preset"],
                      "volume": round(summary.volumes.get(path.name, 0.0), 1),
                      "pieces": summary.pieces.get(path.name, 1)})
     return rows
@@ -295,11 +295,11 @@ class SplitPaintedPart(orca.script.ScriptPluginCapabilityBase):
     def _run(self, tmp: Path, index: int, out_dir: Path, options: dict | None = None) -> None:
         try:
             ui = orca.host.ui
-            progress = ui.ProgressDialog(TITLE, "Splitting…", 4,
+            progress = ui.ProgressDialog(TITLE, "Splitting…", pipeline.STEPS + 1,
                                          style=ui.PD_APP_MODAL | ui.PD_CAN_ABORT | ui.PD_AUTO_HIDE)
             try:
                 summary = pipeline.run(tmp, index, out_dir,
-                                       progress=lambda step, total, msg: progress.update(step, msg),
+                                       progress=lambda step, total, msg: progress.update(int(step), msg),
                                        **(options or {}))
             finally:
                 progress.close()
@@ -345,9 +345,20 @@ class SplitPaintedPart(orca.script.ScriptPluginCapabilityBase):
 _pages = getattr(orca, "pages", None)
 
 if _pages is not None:
+    @dataclass
+    class Made:
+        """A finished split, kept until the next one so its parts can be put on plates."""
+        name: str
+        parts: list
+        project: Path
+        folder: Path
+        guide: Path | None       # None when there was no 3D view to put in it
+        settings: dict           # the project's settings when it was split, {} if unknown
+        orca_version: str | None
+
     class SplitPaintedPage(_pages.PagesPluginCapabilityBase):
-        """The "Color Split" tab: the same options as the dialog, progress and results on
-        the page, and the parts added to the plate when done."""
+        """The "Color Split" tab: the painted model in 3D, the split as a preview, then the
+        parts put on plates in the way the user picks, and a guide to put them together."""
 
         _storage_dir: Path | None = None
         _cancel = False
@@ -355,6 +366,7 @@ if _pages is not None:
         _scan_no = 0
         _filaments_used = 0     # filaments the last split's parts print in; 0 before a split
         _apply_thread: threading.Thread | None = None   # the one preset write in flight
+        _made: Made | None = None   # the last split, for landing its parts
 
         def get_name(self) -> str:
             return TITLE
@@ -378,7 +390,8 @@ if _pages is not None:
                 pass
             ui = resources.files("color_split.ui")
             logo = base64.b64encode(ui.joinpath("icon.svg").read_bytes()).decode("ascii")
-            return ui.joinpath("page.html").read_text(encoding="utf-8").replace("__ICON__", logo)
+            page = ui.joinpath("page.html").read_text(encoding="utf-8")
+            return page.replace("__ICON__", logo).replace("__VIEWER__", guide.viewer_script())
 
         def _post(self, data: dict) -> None:
             try:
@@ -396,14 +409,14 @@ if _pages is not None:
                 return
             kind = data.get("type")
             if kind == "refresh":
-                self._post({"type": "objects", "objects": _painted_objects()})
+                self._post({"type": "objects", "objects": _painted_objects(),
+                            "all": [obj.name for obj in orca.host.model().objects()]})
             elif kind == "cancel":
                 self._cancel = True
-            elif kind == "open_folder" and getattr(self, "_folder", None):
-                try:
-                    _open_folder(str(self._folder))
-                except Exception:  # noqa: BLE001 - permission denied: the path is on the page
-                    pass
+            elif kind == "open_folder" and self._made:
+                self._open(self._made.folder)
+            elif kind == "open_guide" and self._made and self._made.guide:
+                self._open(self._made.guide)
             elif kind == "scan" and not self._busy:
                 self._start_scan(data)
             elif kind == "advice":
@@ -421,8 +434,36 @@ if _pages is not None:
                     self._post({"type": "error", "message": f"Could not start the split: {exc}"})
                     return
                 self._busy, self._cancel = True, False
-                _start_thread(lambda: self._run(tmp, index, out_dir, options,
-                                                bool(data.get("add_to_plate", True)), filaments))
+                _start_thread(lambda: self._run(tmp, index, out_dir, options, filaments,
+                                                data.get("seq")))
+            elif kind == "land" and self._made and not self._busy:
+                self._start_landing(data.get("way"))
+
+        def _open(self, path: Path) -> None:
+            try:
+                _open_folder(str(path))
+            except Exception:  # noqa: BLE001 - permission denied: the path is on the page
+                log.exception("could not open %s", path)
+
+        def _start_landing(self, way) -> None:
+            """Read what the way needs from OrcaSlicer, then write and send in the background."""
+            made = self._made
+            try:
+                if way == LAND_AS_PROJECT:
+                    # Read again: the presets may have changed since the split.
+                    tmp, _ = _export(self._storage(), 0, "landing.3mf")
+                    write = partial(self._as_project, made, tmp)
+                elif way == LAND_ON_PLATE:
+                    write = partial(self._on_plate, made, _standing())
+                else:
+                    return
+            except Exception as exc:  # noqa: BLE001 - reported on the page
+                log.exception("landing could not start")
+                self._post({"type": "landed", "way": way, "sent": False,
+                            "message": f"Could not read the plate: {exc}"})
+                return
+            self._busy = True
+            _start_thread(lambda: self._land(way, write))
 
         def on_unload(self) -> None:
             # The host does not know the write thread, so it is waited for here.
@@ -514,51 +555,107 @@ if _pages is not None:
             finally:
                 tmp.unlink(missing_ok=True)
             self._post({"type": "colors", "seq": seq, "index": index, "name": found.name,
-                        "base": _surface(found.base, found.shares, filaments),
-                        "colors": _painted_colours(found.base, found.shares, filaments)})
+                        "base": messages.surface(found.base, found.shares, filaments),
+                        "colors": messages.painted_colours(found.base, found.shares, filaments)})
+            self._show("painted", seq, lambda: view.of_painted(found.name, found.leaves,
+                                                               found.states, found.base))
 
-        def _run(self, tmp: Path, index: int, out_dir: Path, options: dict, add: bool,
-                 filaments: tuple[list, list] = ([], [])) -> None:
+        def _show(self, what: str, seq, build) -> view.Scene | None:
+            """Send a 3D scene. The tab works without it, so a failure only leaves it empty."""
+            try:
+                made = build()
+                for message in messages.scene(what, made, seq):
+                    self._post(message)
+            except Exception:  # noqa: BLE001 - see above
+                log.exception("no 3D view of the %s model", what)
+                self._post({"type": "scene_error", "what": what, "seq": seq})
+                return None
+            return made
+
+        def _run(self, tmp: Path, index: int, out_dir: Path, options: dict,
+                 filaments: tuple[list, list] = ([], []), seq=None) -> None:
             def progress(step, total, message):
                 self._post({"type": "progress", "step": step, "total": total, "message": message})
                 return not self._cancel
             try:
                 summary = pipeline.run(tmp, index, out_dir, progress=progress, **options)
+                settings = landing.project_settings(tmp)
+                self._report(summary, settings, out_dir, options, filaments, seq)
             except Exception as exc:  # noqa: BLE001 - reported on the page
                 if not isinstance(exc, (pipeline.Cancelled, NotManifoldError, ThreeMFError)):
                     log.exception("split failed")
                 self._post({"type": "error", "message": _failure(exc)})
-                return
             finally:
                 tmp.unlink(missing_ok=True)
                 self._busy = False
-            lines = []
-            sent = summary.project is not None and add and plate.add_to_plate([summary.project])
-            log.info("add to plate: %s -> %s (%s)", summary.project, sent, plate.last_note)
-            if sent:
-                headline = "Done: the parts were added to the plate (unsaved: save to keep them)."
-            elif summary.project is not None and add:
-                headline = "Done."
-                lines += [l for l in _import_hint(summary.project) if l]
-            else:
-                headline = f"Done: the parts are in {out_dir}"
-            lines += [f"{p.name}: {summary.volumes[p.name]:.0f} mm³" for p in summary.files]
-            lines += summary.warnings
+
+        def _report(self, summary, settings: dict, out_dir: Path, options: dict,
+                    filaments: tuple[list, list], seq) -> None:
+            """Everything the page shows about a finished split, and the guide beside the parts."""
             parts = _part_rows(summary, filaments)
             self._filaments_used = settings_advice.filaments_used(parts, summary.base)
-            made = {row["filament"] for row in parts}
-            found = [{**c, "outcome": "part" if c["filament"] in made else "paint"}
-                     for c in _painted_colours(summary.base, summary.shares, filaments)]
-            self._post({"type": "done", "headline": headline, "lines": lines,
-                        "name": summary.object_name, "found": found,
+            made_in = {row["filament"] for row in parts}
+            left = messages.paint_left(summary.parts, summary.shares, summary.surface)
+            found = [{**c, "outcome": "part" if c["filament"] in made_in else "paint",
+                      "left": round(left.get(c["filament"], 0.0), 3)}
+                     for c in messages.painted_colours(summary.base, summary.shares, filaments)]
+            plates = messages.plate_rows(
+                summary.parts, landing.plan(summary.parts, layout.bed_from_settings(settings)),
+                filaments)
+            rows = messages.piece_rows(summary.parts, filaments)
+            log.info("split: %d pieces, %d plates, project settings: %s", len(rows), len(plates),
+                     bool(settings))
+            self._post({"type": "done", "seq": seq, "name": summary.object_name, "found": found,
                         "project": summary.project.name if summary.project is not None else None,
-                        "base": _surface(summary.base, summary.shares, filaments),
-                        "folder": str(out_dir), "added": bool(sent),
+                        "base": messages.surface(summary.base, summary.shares, filaments),
+                        "folder": str(out_dir), "own_project": bool(settings),
                         "laid_flat": bool(options.get("lay_flat", True)),
-                        "hint": [l for l in _import_hint(summary.project) if l]
-                        if summary.project is not None and add and not sent else [],
-                        "parts": parts, "warnings": summary.warnings})
-            self._folder = out_dir
+                        "parts": parts, "pieces": rows, "plates": plates,
+                        "warnings": summary.warnings})
+            scene = self._show("pieces", seq, lambda: view.of_pieces(summary.parts))
+            if summary.project is None:
+                self._made = None
+                return
+            file = None
+            if scene is not None:
+                file = landing.file_beside(summary.project, "assembly").with_suffix(".html")
+                guide.write(file, summary.object_name, scene, rows, plates)
+            self._made = Made(summary.object_name, summary.parts, summary.project, out_dir, file,
+                              settings, options.get("orca_version"))
+            self._post({"type": "ready_to_land", "seq": seq, "guide": file.name if file else None})
+
+        def _as_project(self, made: Made, tmp: Path, file: Path) -> bool:
+            try:
+                settings = landing.project_settings(tmp)
+            finally:
+                tmp.unlink(missing_ok=True)
+            landing.as_project(file, made.name, made.parts, settings, made.orca_version)
+            return True
+
+        def _on_plate(self, made: Made, standing: list, file: Path) -> bool:
+            bed = layout.bed_from_settings(made.settings)
+            return landing.on_open_plate(file, made.name, made.parts, standing, bed,
+                                         made.orca_version)
+
+        def _land(self, way: str, write) -> None:
+            """Write the 3MF of one way to land and hand it to OrcaSlicer."""
+            try:
+                file = landing.unused(landing.file_beside(self._made.project, LANDING_FILES[way]))
+                if not write(file):
+                    self._post({"type": "landed", "way": way, "sent": False, "message": NO_ROOM})
+                    return
+                sent = plate.add_to_plate([file])
+            except Exception as exc:  # noqa: BLE001 - reported on the page
+                log.exception("landing failed")
+                self._post({"type": "landed", "way": way, "sent": False,
+                            "message": f"Could not write the parts: {exc}"})
+                return
+            finally:
+                self._busy = False
+            log.info("land %s: %s -> %s (%s)", way, file, sent, plate.last_note)
+            self._post({"type": "landed", "way": way, "sent": bool(sent), "file": file.name,
+                        "message": "",
+                        "hint": [] if sent else [line for line in _import_hint(file) if line]})
 
 
 @orca.plugin

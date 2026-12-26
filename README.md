@@ -6,18 +6,34 @@ An OrcaSlicer 2.5 plugin that turns a color-painted model into separate printabl
 per color. You can print each color on its own and join the parts with printed dowels,
 with no multi-material unit and no purge waste.
 
-![The Color Split tab: each color found and the part it becomes](docs/images/tab.png)
+![A split cactus pulled apart in the Color Split tab, with numbered parts and what each color became](docs/images/step2-split.png)
 
-![A painted model split into parts in OrcaSlicer](docs/images/step3-parts.png)
+![The parts opened as a project in OrcaSlicer, one plate per filament](docs/images/step3-parts.png)
+
+![The assembly guide: what to print in which filament, and where each part goes](docs/images/step5-guide.png)
+
+Step by step with pictures: [How-to guide](docs/how-to/README.md).
 
 Also on [Orca Cloud](https://cloud.orcaslicer.com/app/plugins/shared-plugins/3f2d8111-07f1-446b-a91e-4dd396d5f47b).
 
 ## What it does
 Paint the model with OrcaSlicer's color painting tool, open the **Color Split** tab, pick the
-object and press **Split**. Each part lands on the plate as its own object, on its own
-filament, in rows in the middle of the plate. If OrcaSlicer asks how to load the parts, choose
-**Import geometry only**, then **delete the original first**: the parts lie on top of it, and
-it would print with them. The parts are unsaved: save the project to keep them.
+object and press **Split**. Nothing lands on the plate yet. The tab shows the parts pulled
+apart, numbered, with the dowels that join them, and says for every color what comes off and
+which paint stays on the surface. Turn the model, slide it together, and change **How to cut**
+if you want something else. Then pick one of two ways on:
+
+- **Open as a project** opens a new project with one plate per filament, each holding only that
+  filament's parts. Slice a plate, print it, change the spool, go on to the next. No plate
+  changes filament, so nothing is purged. OrcaSlicer asks about unsaved changes in the open
+  project first.
+- **Add to this plate** puts the parts beside what already stands on the plate, for a printer
+  that changes filament by itself. If OrcaSlicer asks how to load them, choose **Import
+  geometry only**. The original stays where it is: delete it or leave it out of the print.
+  When there is no room beside it, nothing is added and the tab says so.
+
+**Open assembly guide** opens a page in the browser with the same numbered parts, the plate each
+one is printed on, and the order to put them together. It is one file that works offline.
 
 - **Painted features come off along the edge they stand on.** A chimney on a roof, a raised
   logo or a ball on a shoulder is cut off where the model turns sharply. The cut follows the
@@ -43,7 +59,7 @@ it would print with them. The parts are unsaved: save the project to keep them.
 Painted regions that wrap a shape (a sleeve, trousers, an eye) are cut along their paint border
 and the openings closed. Paint that encloses no volume (a patch on a flat face) has nothing to
 cut off. For that, the tab offers, like OrcaSlicer's text tool:
-- **Cut** (default): it stays on the base, and the slicer prints it in color.
+- **Cut out** (default): it stays on the base, and the slicer prints it in color.
 - **Raise**: it becomes a part on top of the surface, the set height thick (0.2 to 5 mm).
 - **Inlay**: a pocket the set depth deep, with a part that fills it flush.
 
@@ -58,22 +74,25 @@ Only spheres are recognized.
 ### Dowel joints (option, Normal)
 Where a color part sits on the base, both get matching blind holes, and 3 mm dowels are added
 as objects of their own in the base's filament. Press the dowels in to join the parts. A
-part wide enough gets two dowels, so it cannot turn; parts too small or too thin get none. The dowels print lying down, which makes them strong along their length, and
-each hole's mouth is a little wider so the first layers on the bed do not keep the dowel out.
+part wide enough gets two dowels, so it cannot turn; parts too small or too thin get none and
+are glued on. The dowels print lying down, which makes them strong along their length, and each
+hole's mouth is a little wider so the first layers on the bed do not keep the dowel out.
 **Snug**, **Normal** and **Loose** set the play between dowel and hole (0.10, 0.15 and
 0.25 mm on the radius); **Off** leaves the parts without holes. Which play fits depends on
 your printer and filament, so start with Normal. The values have not been tuned on real
 prints yet.
 
 ### Lay color parts flat (option, on)
-On the plate, each color part is turned to print lying on the bed, on the face that met the
-base where that face is flat, otherwise on the flat face that needs the least support. The
-base keeps the orientation of the model, and so do the STL files.
+Each color part is turned to print lying on the bed, on the face that met the base where that
+face is flat, otherwise on the flat face that needs the least support. The base keeps the
+orientation of the model, and so do the STL files. A part that cannot stand without support
+gets it switched on for itself; the other parts keep your process preset.
 
 ### Print settings to change
-After a split that prints in two or more filaments, the tab lists print settings to change.
-For now that is the prime tower: when the active process preset has it off, **Apply** asks
-first and then turns it on. The preset is changed, not saved.
+When the parts are on one plate in two or more filaments, the tab lists print settings to
+change. For now that is the prime tower: when the active process preset has it off, **Apply**
+asks first and then turns it on. The preset is changed, not saved. One plate per filament needs
+no tower, so nothing is suggested there.
 
 ## Install
 1. Download the `.whl` file from the [latest release](../../releases/latest) (or build it, see
@@ -87,11 +106,18 @@ first and then turns it on. The preset is changed, not saved.
 The same split is in the Plugins menu as **Color Split**, which opens a dialog.
 
 ## Where the files go
-The plugin also writes STLs (`<object>_base.stl`, `<object>_color<k>.stl`) and
-`<object>_split.3mf` to its storage folder (`%APPDATA%\OrcaSlicer\orca_plugins\plugin_data\`).
-The parts are added to the plate with the message OrcaSlicer itself uses to hand a file to a
-running OrcaSlicer (Windows). If that is not available, the result tells you to import the
-`_split.3mf` with File → Import (Ctrl+I); its path is on the clipboard.
+The plugin writes its files to its storage folder
+(`%APPDATA%\OrcaSlicer\orca_plugins\plugin_data\`); **Open the folder with the STL files** in
+the tab opens it.
+- `<object>_base.stl`, `<object>_color<k>.stl`: the parts in the model's own position.
+- `<object>_split.3mf`: all parts, the file to import by hand.
+- `<object>_plates.3mf`: the project with one plate per filament.
+- `<object>_parts.3mf`: the parts placed clear of what stood on the plate.
+- `<object>_assembly.html`: the assembly guide.
+
+The parts are handed over with the message OrcaSlicer itself uses to pass a file to a running
+OrcaSlicer (Windows). If that is not available, the tab tells you to import the file with
+File → Import (Ctrl+I); its path is on the clipboard.
 
 ## Command line (no OrcaSlicer needed)
 ```
@@ -100,8 +126,10 @@ python -m color_split project.3mf --object 0 --out parts [--surface paint|raise|
 ```
 
 ## Limits
-- Windows is the tested platform. Adding the parts to the plate automatically works on Windows
-  only; elsewhere, import the `_split.3mf` by hand.
+- Windows is the tested platform. Handing the parts to OrcaSlicer works on Windows only;
+  elsewhere, import the `_split.3mf` or open the `_plates.3mf` by hand.
+- A plugin cannot delete or move an object, so the original stays on the plate with **Add to
+  this plate**.
 - Only color painting is read; support, seam and fuzzy-skin paint are ignored.
 - A painted feature is cut where at least 90% of its border is a sharp edge (45° or more,
   measured over 1 mm, so rounded feet count). A border at least 50% sharp is cut at the foot
@@ -109,17 +137,20 @@ python -m color_split project.3mf --object 0 --out parts [--surface paint|raise|
 - When every edge of a painted shell is sharp, a bare frame standing proud of its wall can stay
   on the base.
 - A cut that would slice through base geometry joined to the feature (something resting on
-  it, a wall touching it) is not made; the summary says why.
-- An unpainted patch inside a painted feature is printed in the feature's color; the summary
+  it, a wall touching it) is not made; the tab says why.
+- An unpainted patch inside a painted feature is printed in the feature's color; the tab
   says where.
 
 ## Development
 ```
 py -V:3.12 -m venv .venv
-.venv\Scripts\python -m pip install "numpy>=2.1,<3" manifold3d scipy pytest build
+.venv\Scripts\python -m pip install "numpy>=2.1,<3" "manifold3d>=3.5.4,<4" scipy pytest build
 .venv\Scripts\python -m pytest
 .venv\Scripts\python tools\build_wheel.py
 ```
+`build_wheel.py` writes the release wheel to `release/`; add `--outdir dist` for a wheel to try
+or install before a release. Do not use a bare `python -m build`: on Windows it writes CRLF line
+endings in the wheel's METADATA, and OrcaSlicer keeps the CR in the plugin's name and version.
 
 ## License
 Color Split is free software: you can redistribute it and/or modify it under the terms of the

@@ -1,5 +1,6 @@
 import importlib
 import json
+import re
 import sys
 
 import pytest
@@ -8,6 +9,8 @@ from tests import fake_orca
 from color_split.solids import to_mesh
 from tests.fixtures.make_3mf import Obj, cube, write_3mf
 from tests.test_features import in_tower, tower
+
+PAGE_HANDLER = r"(?m)^  {}(?:\(|: )"  # an entry of the page's table of message handlers
 
 
 def load_plugin(monkeypatch, state):
@@ -116,38 +119,81 @@ def open_page(state):
     return page
 
 
+def last(state, kind):
+    """The newest message of one kind: a split answers with several, one after the other."""
+    return [post for post in state.page_posts if post["type"] == kind][-1]
+
+
 def test_page_is_registered_as_a_tab(env):
     state, _, _ = env
     assert len(state.capabilities) == 2
     assert open_page(state).get_name() == "Color Split"
 
 
-def test_page_lists_objects_and_splits_onto_the_plate(env, monkeypatch):
-    state, _, tmp = env
+def record_landings(monkeypatch, taken=True):
+    """Files handed to OrcaSlicer, in order; ``taken`` is OrcaSlicer's answer."""
     import color_split.plugin as plugin
     added = []
-    monkeypatch.setattr(plugin.plate, "add_to_plate", lambda paths: added.extend(paths) or True)
+    monkeypatch.setattr(plugin.plate, "add_to_plate", lambda paths: added.extend(paths) or taken)
+    return added
+
+
+def test_page_lists_objects_and_a_split_leaves_the_plate_alone(env, monkeypatch):
+    state, _, _ = env
+    added = record_landings(monkeypatch)
     page = open_page(state)
     page.on_message(json.dumps({"type": "refresh"}))
-    assert state.page_posts[-1] == {"type": "objects", "objects": [{"index": 1, "name": "cube"}]}
+    assert state.page_posts[-1] == {"type": "objects", "objects": [{"index": 1, "name": "cube"}],
+                                    "all": ["plain", "cube"]}
     page.on_message(json.dumps({"type": "split", "index": 1, "surface_mode": "paint",
-                                "surface_thickness": 0.6, "split_joints": False,
-                                "add_to_plate": True}))
-    kinds = [p["type"] for p in state.page_posts]
-    assert "progress" in kinds and kinds[-1] == "done"
-    done = state.page_posts[-1]
-    assert "added to the plate" in done["headline"]
-    assert added and added[0].name == "cube_split.3mf" and added[0].exists()
+                                "surface_thickness": 0.6, "split_joints": False}))
+    kinds = [post["type"] for post in state.page_posts]
+    assert "progress" in kinds and kinds.index("done") < kinds.index("ready_to_land")
+    assert added == []
+
+
+@pytest.mark.parametrize("way, file", [("project", "cube_plates.3mf"), ("plate", "cube_parts.3mf")])
+def test_the_parts_land_the_way_the_user_picks(env, monkeypatch, way, file):
+    state, _, _ = env
+    added = record_landings(monkeypatch)
+    page = open_page(state)
+    page.on_message(json.dumps({"type": "split", "index": 1}))
+    page.on_message(json.dumps({"type": "land", "way": way}))
+    assert [path.name for path in added] == [file] and added[0].exists()
+    landed = last(state, "landed")
+    assert landed["sent"] is True and landed["way"] == way
+
+
+def test_a_full_plate_is_said_and_gets_nothing(env, monkeypatch):
+    """Parts sent without a free place would come in through the model that stands there."""
+    import color_split.plugin as plugin
+    from color_split.layout import Rect
+    state, _, _ = env
+    added = record_landings(monkeypatch)
+    monkeypatch.setattr(plugin, "_standing", lambda: [Rect(0, 0, 400, 400)])
+    page = open_page(state)
+    page.on_message(json.dumps({"type": "split", "index": 1}))
+    page.on_message(json.dumps({"type": "land", "way": "plate"}))
+    landed = last(state, "landed")
+    assert added == [] and landed["sent"] is False
+    assert "no room" in landed["message"] and "Open as a project" in landed["message"]
+
+
+def test_nothing_lands_before_a_split(env, monkeypatch):
+    state, _, _ = env
+    added = record_landings(monkeypatch)
+    open_page(state).on_message(json.dumps({"type": "land", "way": "project"}))
+    assert added == []
 
 
 def test_page_falls_back_to_import_hint(env, monkeypatch):
     state, _, _ = env
-    import color_split.plugin as plugin
-    monkeypatch.setattr(plugin.plate, "add_to_plate", lambda paths: False)
+    record_landings(monkeypatch, taken=False)
     page = open_page(state)
     page.on_message(json.dumps({"type": "split", "index": 1}))
-    done = state.page_posts[-1]
-    assert done["type"] == "done" and any("Ctrl+I" in line for line in done["lines"])
+    page.on_message(json.dumps({"type": "land", "way": "plate"}))
+    landed = last(state, "landed")
+    assert landed["sent"] is False and "Ctrl+I" in json.dumps(landed)
 
 
 def test_page_reports_bad_input_and_cancel(env):
@@ -174,8 +220,9 @@ def test_page_shows_only_measured_motion_and_handles_every_reply():
     from pathlib import Path
     html = (Path(__file__).resolve().parents[1] / "color_split" / "ui" / "page.html").read_text("utf-8")
     assert "@keyframes" not in html and "transition:" not in html and "animation" not in html
-    for reply in ("objects", "colors", "scan_error", "progress", "done", "error"):
-        assert f'"{reply}"' in html
+    for reply in ("objects", "colors", "scan_error", "scene", "scene_chunk", "scene_error", "progress",
+                  "done", "ready_to_land", "landed", "error"):
+        assert re.search(PAGE_HANDLER.format(reply), html), reply
 
 
 def test_wheel_config_ships_every_page():
@@ -185,8 +232,8 @@ def test_wheel_config_ships_every_page():
     root = Path(__file__).resolve().parents[1]
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]["color_split.ui"]
     pages = sorted(p.name for p in (root / "color_split" / "ui").glob("*.html"))
-    assert pages == ["dialog.html", "page.html"]
-    assert any(Path("icon.svg").match(pattern) for pattern in patterns)
+    assert pages == ["dialog.html", "guide.html", "page.html"]
+    assert all(any(Path(p).match(pattern) for pattern in patterns) for p in ("icon.svg", "viewer.js"))
     assert all(any(Path(p).match(pattern) for pattern in patterns) for p in pages)
 
 
@@ -212,7 +259,7 @@ def test_page_scan_reports_the_colours_found(env):
     state, _, tmp = env
     page = open_page(state)
     page.on_message(json.dumps({"type": "scan", "index": 1, "seq": 7}))
-    reply = state.page_posts[-1]
+    reply = last(state, "colors")
     base, painted = fixture_shares(tmp)
     assert reply["type"] == "colors" and reply["seq"] == 7 and reply["index"] == 1
     assert reply["name"] == "cube"
@@ -259,8 +306,7 @@ def test_filament_colours_missing_still_scans(env):
     state.filaments = []
     page = open_page(state)
     page.on_message(json.dumps({"type": "scan", "index": 1, "seq": 1}))
-    reply = state.page_posts[-1]
-    assert reply["type"] == "colors"
+    reply = last(state, "colors")
     assert reply["colors"][0]["color"] is None and reply["colors"][0]["preset"] is None
 
 
@@ -270,7 +316,7 @@ def test_done_says_what_became_of_each_colour(env, monkeypatch):
     monkeypatch.setattr(plugin.plate, "add_to_plate", lambda paths: True)
     page = open_page(state)
     page.on_message(json.dumps({"type": "split", "index": 1}))
-    done = state.page_posts[-1]
+    done = last(state, "done")
     assert done["type"] == "done" and done["base"]["filament"] == 1
     assert [(c["filament"], c["outcome"]) for c in done["found"]] == [(2, "part")]
     assert done["project"] == "cube_split.3mf"
@@ -291,7 +337,7 @@ def test_done_marks_a_colour_with_no_part_as_paint(env, monkeypatch):
     monkeypatch.setattr(plugin.plate, "add_to_plate", lambda paths: True)
     page = open_page(state)
     page.on_message(json.dumps({"type": "split", "index": 1}))
-    assert [(c["filament"], c["outcome"]) for c in state.page_posts[-1]["found"]] == [(2, "paint")]
+    assert [(c["filament"], c["outcome"]) for c in last(state, "done")["found"]] == [(2, "paint")]
 
 
 # --- suggested print settings ----------------------------------------------------------------
@@ -301,7 +347,7 @@ def split_on_plate(state, monkeypatch):
     monkeypatch.setattr(plugin.plate, "add_to_plate", lambda paths: True)
     page = open_page(state)
     page.on_message(json.dumps({"type": "split", "index": 1}))
-    assert state.page_posts[-1]["type"] == "done"
+    assert last(state, "done")
     return page
 
 
@@ -384,7 +430,7 @@ def test_page_handles_the_apply_replies():
     from pathlib import Path
     html = (Path(__file__).resolve().parents[1] / "color_split" / "ui" / "page.html").read_text("utf-8")
     for reply in ("advice", "applied", "apply_canceled", "apply_error"):
-        assert f'"{reply}"' in html
+        assert re.search(PAGE_HANDLER.format(reply), html), reply
 
 
 def test_the_dowels_file_is_shown_as_dowels_in_the_base_filament(env):
@@ -413,11 +459,11 @@ def test_page_options_for_dowels_and_laying_flat_reach_the_split(env, monkeypatc
     monkeypatch.setattr(plugin.plate, "add_to_plate", lambda paths: True)
     page = open_page(state)
     page.on_message(json.dumps({"type": "split", "index": 1, "dowel_fit": "off", "lay_flat": False}))
-    done = state.page_posts[-1]
+    done = last(state, "done")
     assert done["type"] == "done" and done["laid_flat"] is False
     assert [row["label"] for row in done["parts"]] == ["Base", "Filament 2"]  # no Dowels row
     page.on_message(json.dumps({"type": "split", "index": 1}))
-    done = state.page_posts[-1]
+    done = last(state, "done")
     assert done["laid_flat"] is True and done["parts"][-1]["label"] == "Dowels"
 
 

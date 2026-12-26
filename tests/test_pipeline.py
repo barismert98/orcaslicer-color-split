@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from color_split import dowels, paint, pipeline, threemf
+from color_split import dowels, notes, paint, pipeline, threemf
 from color_split.__main__ import main
 from color_split.solids import edge_components, stl_defects, to_mesh
 from color_split.stl import read_stl
@@ -23,7 +23,7 @@ def test_writes_base_and_colour_part(tmp_path):
     assert sorted(p.name for p in summary.files) == ["tower_base.stl", "tower_color2.stl", "tower_dowels.stl"]
     hole = np.pi * (dowels.DOWEL_DIAMETER_MM / 2 + dowels.CLEARANCE_MM) ** 2 * (max(dowels.DEPTHS_MM) + dowels.RELIEF_MM)
     assert summary.volumes["tower_color2.stl"] == pytest.approx(PART - hole, rel=0.01)
-    assert any("1 dowel hole pair" in w for w in summary.warnings)
+    assert any("1 dowel, 3 mm thick" in w for w in summary.warnings)
     for path in summary.files:
         V, F = read_stl(path)
         assert stl_defects(V, F) == 0, path.name
@@ -44,7 +44,7 @@ def test_surface_paint_is_reported(tmp_path):
     write_3mf(tmp_path / "p.3mf", [Obj("cube", V, F, codes)])
     summary = pipeline.run(tmp_path / "p.3mf", 0, tmp_path / "out")
     assert [p.name for p in summary.files] == ["cube_base.stl"]
-    assert any("surface paint" in w for w in summary.warnings)
+    assert any("stays painted on the base" in w for w in summary.warnings)
 
 
 def test_cancel_writes_nothing(tmp_path):
@@ -89,7 +89,8 @@ def test_project_3mf_holds_every_part_on_its_extruder(tmp_path):
         app = z.read("3D/3dmodel.model").decode()
     extruders = {p.find("metadata[@key='name']").get("value"): p.find("metadata[@key='extruder']").get("value")
                  for p in root.iter("part")}
-    assert extruders == {"tower_base": "1", "tower_color2": "2", "tower_dowels": "1"}
+    assert extruders == {"tower base": "1", "tower #1 (filament 2)": "2",
+                         "tower dowel for #1 (8 mm)": "1"}
     assert "BambuStudio-02." in app  # older versions load as geometry only
 
 
@@ -130,8 +131,8 @@ def test_every_piece_is_its_own_part_in_the_project(tmp_path):
     summary = pipeline.run(path, 0, tmp_path / "out")
     with zipfile.ZipFile(summary.project) as z:
         root = ET.fromstring(z.read("Metadata/model_settings.config"))
-    names = sorted(p.find("metadata[@key='name']").get("value") for p in root.iter("part"))
-    assert names == ["p_base", "p_color2_1", "p_color2_2", "p_dowels"]
+    names = [p.find("metadata[@key='name']").get("value") for p in root.iter("part")]
+    assert names == ["p base", "p #1 (filament 2)", "p #2 (filament 2)", "p dowel for #1 (8 mm)"]
 
 
 def test_project_3mf_bakes_the_layout_into_the_meshes(tmp_path):
@@ -145,8 +146,7 @@ def test_project_3mf_bakes_the_layout_into_the_meshes(tmp_path):
         model = z.read("3D/3dmodel.model").decode()
     assert model.count('transform="1 0 0 0 1 0 0 0 1 0.000000 0.000000 0.000000"') == model.count("<item ")
     base = threemf.read_object(summary.project, 0)
-    assert base.V[:, [0, 2]].min(axis=0) == pytest.approx([0, 0], abs=1e-6)  # the first row starts here
-    assert base.V[:, 1].max() == pytest.approx(0, abs=1e-6)                 # with its back edge on y=0
+    assert base.V.min(axis=0) == pytest.approx([0, 0, 0], abs=1e-6)  # OrcaSlicer centers the file
 
 
 def painted_areas(project):
@@ -239,6 +239,58 @@ def test_too_thin_colour_stays_painted_on_its_part(tmp_path):
     assert painted_areas(summary.project).get(2, 0) == pytest.approx(area, rel=0.3)
 
 
+def spotted_sphere_3mf(tmp_path, ring_hole=0.0):
+    """A sphere with a painted half (color 3) and two spots of color 2 on it. `ring_hole` leaves
+    the middle of the spots in color 3, which makes them rings."""
+    import manifold3d
+    V, F = to_mesh(manifold3d.Manifold.sphere(10, 128).translate((0, 0, 10)))
+    c = V[F].mean(axis=1)
+    codes = np.full(len(F), None, dtype=object)
+    codes[c[:, 2] > 10] = "0C"
+    for side in (-1, 1):
+        away = np.linalg.norm(c - (side * 7.07, 0, 17.07), axis=1)
+        codes[(away < 3) & (away >= ring_hole)] = "8"
+    write_3mf(tmp_path / "p.3mf", [Obj("ball", V, F, list(codes))])
+    return tmp_path / "p.3mf"
+
+
+def test_every_spot_on_a_colored_part_is_cut_out(tmp_path):
+    summary = pipeline.run(spotted_sphere_3mf(tmp_path), 0, tmp_path / "out")
+    assert summary.pieces["ball_color2.stl"] == 2 and summary.pieces["ball_color3.stl"] == 1
+    for p in summary.files:
+        V, F = read_stl(p)
+        assert stl_defects(V, F) == 0, p.name
+
+
+def test_a_color_that_cannot_be_cut_out_of_a_part_stays_painted_on_it(tmp_path):
+    summary = pipeline.run(spotted_sphere_3mf(tmp_path, ring_hole=1.5), 0, tmp_path / "out")
+    assert "ball_color2.stl" not in summary.volumes
+    rings = 2 * np.pi * (3 ** 2 - 1.5 ** 2)
+    assert painted_areas(summary.project).get(2, 0) == pytest.approx(rings, rel=0.3)
+    assert any("stays painted on the color 3 part" in w for w in summary.warnings)
+
+
+@pytest.mark.parametrize("small_radius", [0.7, 0.9])
+def test_a_detail_too_small_to_cut_out_stays_painted_beside_a_large_one(tmp_path, small_radius):
+    """One color, two spots on another colored part: the large one becomes a part, the small one
+    is under the smallest part's volume and must not lose its color without a word."""
+    import manifold3d
+    V, F = to_mesh(manifold3d.Manifold.sphere(10, 256).translate((0, 0, 10)))
+    c = V[F].mean(axis=1)
+    codes = np.full(len(F), None, dtype=object)
+    codes[c[:, 2] > 10] = "0C"
+    codes[np.linalg.norm(c - (7.07, 0, 17.07), axis=1) < 3] = "8"
+    small = np.linalg.norm(c - (-7.07, 0, 17.07), axis=1) < small_radius
+    codes[small] = "8"
+    area = 0.5 * np.linalg.norm(np.cross(V[F[small, 1]] - V[F[small, 0]],
+                                         V[F[small, 2]] - V[F[small, 0]]), axis=1).sum()
+    write_3mf(tmp_path / "p.3mf", [Obj("ball", V, F, list(codes))])
+    summary = pipeline.run(tmp_path / "p.3mf", 0, tmp_path / "out")
+    assert summary.pieces["ball_color2.stl"] == 1
+    assert painted_areas(summary.project).get(2, 0) == pytest.approx(area, rel=0.3)
+    assert any("stays painted on the color 3 part" in w for w in summary.warnings)
+
+
 def object_boxes(project) -> dict:
     """name -> (lowest corner, highest corner) of every object in a split project."""
     from color_split import threemf
@@ -255,7 +307,7 @@ def test_each_part_is_its_own_object_in_a_row_on_the_bed(tmp_path):
     on the bed, set side by side with a gap between neighbors."""
     summary = pipeline.run(tower_3mf(tmp_path), 0, tmp_path / "out")
     boxes = object_boxes(summary.project)
-    assert list(boxes) == ["tower_base", "tower_color2", "tower_dowels"]
+    assert list(boxes) == ["tower base", "tower #1 (filament 2)", "tower dowel for #1 (8 mm)"]
     for lo, _ in boxes.values():
         assert lo[2] == pytest.approx(0, abs=1e-6)
     row = list(boxes.values())
@@ -272,7 +324,7 @@ def test_parts_wrap_into_rows_that_fit_the_bed(tmp_path):
     lo = np.min([b[0] for b in boxes.values()], axis=0)
     hi = np.max([b[1] for b in boxes.values()], axis=0)
     assert hi[0] - lo[0] <= bed - 2 * pipeline.BED_MARGIN_MM + 1e-6
-    base, colour, dowel = boxes["tower_base"], boxes["tower_color2"], boxes["tower_dowels"]
+    base, colour, dowel = boxes.values()
     assert colour[1][1] <= base[0][1] - pipeline.PART_GAP_MM + 1e-6  # the next row, in front
     assert dowel[1][1] == pytest.approx(colour[1][1], abs=1e-6)       # shares it with the dowel
     assert dowel[0][0] >= colour[1][0] + pipeline.PART_GAP_MM - 1e-6
@@ -309,7 +361,7 @@ def sideways_tower_3mf(tmp_path):
 
 def colour_part_height(project) -> float:
     from color_split import threemf
-    [index] = [i for i, name in threemf.list_objects(project) if "_color" in name]
+    [index] = [i for i, name in threemf.list_objects(project) if "#" in name and "dowel" not in name]
     part = threemf.read_object(project, index)
     assert part.V[:, 2].min() == pytest.approx(0, abs=1e-6)
     return float(part.V[:, 2].max())
@@ -344,3 +396,30 @@ def test_a_looser_dowel_fit_takes_more_out_of_the_parts(tmp_path):
 def test_an_unknown_dowel_fit_is_refused(tmp_path):
     with pytest.raises(ValueError, match="dowel"):
         pipeline.run(tower_3mf(tmp_path), 0, tmp_path / "out", dowel_fit="tight")
+
+
+def test_supports_are_named_in_the_notes_and_only_for_parts_that_need_them(tmp_path):
+    flat = pipeline.run(tower_3mf(tmp_path), 0, tmp_path / "flat")
+    assert not any(part.part.supports for part in flat.parts)
+    assert not any("supports" in note for note in flat.warnings)
+    flat.parts[1].part.supports = True
+    assert notes.about_supports(flat.parts) == [
+        "supports are turned on for #1: part of it starts in mid-air"]
+
+
+def test_progress_only_moves_forward_and_counts_the_cuts(tmp_path):
+    heard = []
+    pipeline.run(tower_3mf(tmp_path), 0, tmp_path / "out",
+                 progress=lambda *said: heard.append(said) or True)
+    places = [step for step, _, _ in heard]
+    assert places == sorted(places) and places[-1] < pipeline.STEPS + 1
+    cuts = [message for _, _, message in heard if message.startswith("cutting piece")]
+    assert cuts == [f"cutting piece {n} of {len(cuts)}" for n in range(1, len(cuts) + 1)] != []
+
+
+@pytest.mark.parametrize("message", ["cutting piece", "fitting dowels", "preparing the parts"])
+def test_a_cancel_is_heard_during_the_long_steps(tmp_path, message):
+    with pytest.raises(pipeline.Cancelled):
+        pipeline.run(tower_3mf(tmp_path), 0, tmp_path / "out",
+                     progress=lambda step, total, said: not said.startswith(message))
+    assert not list((tmp_path / "out").glob("*.stl"))

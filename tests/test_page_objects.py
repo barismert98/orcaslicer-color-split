@@ -32,12 +32,14 @@ def from_result(result: dict, object_name: str) -> bool:
     return json.loads(run_node(f"{page_function('fromResult')}\nprocess.stdout.write(JSON.stringify({call}));"))
 
 
-BOAT = {"name": "boat", "parts": [{"file": "boat_base.stl"}, {"file": "boat_color2.stl"},
-                                  {"file": "boat_dowels.stl"}]}
+BOAT = {"name": "boat",
+        "parts": [{"file": "boat_base.stl"}, {"file": "boat_color2.stl"}, {"file": "boat_dowels.stl"}],
+        "pieces": [{"name": "boat base"}, {"name": "boat #1 (filament 2)"}, {"name": "boat dowel for #1 (8 mm)"}]}
+BOAT_ON_PLATES = [piece["name"] for piece in BOAT["pieces"]]
 
 
 def test_the_split_object_and_its_parts_are_told_from_other_objects():
-    for ours in ("boat", "boat_base", "boat_color2", "boat_color2_3", "boat_dowels_1"):
+    for ours in ("boat", *BOAT_ON_PLATES, "boat_base", "boat_color2", "boat_color2_3", "boat_dowels_1"):
         assert from_result(BOAT, ours), ours
     for other in ("boat2", "boat_basement", "anchor"):
         assert not from_result(BOAT, other), other
@@ -75,29 +77,82 @@ def test_refresh_reads_again_and_a_split_in_progress_is_left_alone():
     assert objects_action(FINISHED, empty=False, changed=False) == "keep"
 
 
-def test_the_page_script_parses(tmp_path):
-    script = re.search(r"<script>(.*)</script>", PAGE.read_text("utf-8"), re.DOTALL).group(1)
-    path = tmp_path / "page.js"
-    path.write_text(script, "utf-8")
-    subprocess.run([NODE, "--check", str(path)], capture_output=True, text=True, check=True)
+def test_the_page_scripts_parse(tmp_path):
+    scripts = re.findall(r"<script>(.*?)</script>", PAGE.read_text("utf-8"), re.DOTALL)
+    own = [script for script in scripts if "function " in script]  # the other one is a placeholder
+    assert own
+    for number, script in enumerate(own):
+        path = tmp_path / f"page{number}.js"
+        path.write_text(script, "utf-8")
+        subprocess.run([NODE, "--check", str(path)], capture_output=True, text=True, check=True)
 
 
-def plate_steps(laid_flat: bool) -> list[str]:
-    """The steps the result card lists once the parts are on the plate, as plain text."""
-    call = f"process.stdout.write(JSON.stringify(plateSteps({json.dumps(laid_flat)})));"
-    steps = json.loads(run_node(f"{page_function('plateSteps')}\n{call}"))
-    return ["".join(bit["b"] if isinstance(bit, dict) else bit for bit in step) for step in steps]
+def call(names: tuple[str, ...], expression: str):
+    """The value of a JavaScript ``expression`` that uses the page's own functions ``names``."""
+    functions = "\n".join(page_function(name) for name in names)
+    return json.loads(run_node(f"{functions}\nprocess.stdout.write(JSON.stringify({expression}));"))
 
 
-def test_the_first_step_is_to_keep_the_original_out_of_the_print():
-    """Imported as geometry, the parts land on the original; sliced so, it would print too."""
-    first = plate_steps(True)[0]
-    assert "original" in first and "only the parts print" in first
+@pytest.mark.parametrize("on_the_plate, landed", [
+    (["boat"], "nothing"),                      # the user answered Cancel
+    (["boat", "anchor"], "nothing"),
+    (["boat", *BOAT_ON_PLATES], "beside"),      # imported: the original would print too
+    (BOAT_ON_PLATES, "alone"),                  # opened as a project
+])
+def test_the_page_reads_off_the_plate_what_became_of_the_parts(on_the_plate, landed):
+    expression = f"whatLanded({json.dumps(BOAT)}, {json.dumps(on_the_plate)})"
+    assert call(("fromResult", "whatLanded"), expression) == landed
 
 
-def test_parts_already_laid_flat_are_not_sent_to_lay_on_face():
-    assert not any("Lay on face" in step for step in plate_steps(True))
-    assert any("Lay on face" in step for step in plate_steps(False))
+def test_the_original_is_named_as_the_thing_to_delete():
+    """Imported as geometry, the parts stand beside the original; sliced so, it would print too."""
+    html = PAGE.read_text("utf-8")
+    assert "Delete ${S.result.name} before you slice, or it prints too." in html
+
+
+@pytest.mark.parametrize("landed, swaps, wanted", [
+    (None, False, False),                                # one filament on each plate: no tower needed
+    ({"sent": True, "way": "project"}, False, False),
+    ({"sent": True, "way": "plate"}, False, True),       # every color together on one plate
+    ({"sent": False, "way": "plate"}, False, False),
+    (None, True, True),                                  # paint left on a part: that plate swaps
+])
+def test_a_purge_tower_is_suggested_only_where_the_filament_changes(landed, swaps, wanted):
+    result = json.dumps({"plates": [{"swaps": False}, {"swaps": swaps}]})
+    assert call(("changesFilament",), f"changesFilament({result}, {json.dumps(landed)})") is wanted
+
+
+@pytest.mark.parametrize("share, said", [(43.32, "43%"), (0.97, "under 1%"), (0.0, "under 1%"), (1.0, "1%")])
+def test_shares_are_whole_percents(share, said):
+    assert call(("shareText",), f"shareText({share})") == said
+
+
+def glue_text(dowels_by_part: dict[int, list[float]]) -> str:
+    pieces = [{"kind": "base", "number": 0, "dowels": []},
+              *({"kind": "color", "number": n, "dowels": d} for n, d in dowels_by_part.items())]
+    named = re.search(r"^const LOOSE_NAMED = \d+;", PAGE.read_text("utf-8"), re.MULTILINE).group(0)
+    script = f"{named}\n{page_function('glueText')}\n"
+    return json.loads(run_node(script + f"process.stdout.write(JSON.stringify(glueText({json.dumps({'pieces': pieces})})));"))
+
+
+def test_the_parts_without_a_dowel_are_named_for_the_glue():
+    held, loose = [8.0], []
+    assert glue_text({1: held, 2: held}) == ""
+    assert glue_text({1: held, 2: loose}) == "#2 has no dowel. A drop of glue holds it."
+    assert glue_text({1: loose, 2: held, 3: loose}) == "#1 and #3 have no dowel. A drop of glue holds them."
+    assert glue_text({1: loose, 2: loose}) == "No part has a dowel, so each one needs a drop of glue."
+
+
+def test_many_loose_parts_are_counted_rather_than_listed():
+    many = {1: [8.0], **{n: [] for n in range(2, 12)}}
+    assert glue_text(many) == "10 parts have no dowel. A drop of glue holds them."
+
+
+def test_the_buttons_set_their_own_text_color():
+    """OrcaSlicer styles a plain button with white text, unreadable on the page's gray buttons."""
+    html = PAGE.read_text("utf-8")
+    for rule in (r"\.btn\{[^}]*", r"\.chip\{[^}]*"):
+        assert "color:var(--orca-fg" in re.search(rule, html).group(0)
 
 
 def test_the_page_offers_and_sends_the_dowel_fit_and_lay_flat():
@@ -107,3 +162,31 @@ def test_the_page_offers_and_sends_the_dowel_fit_and_lay_flat():
         assert needle in html
     for fit in ("off", "snug", "normal", "loose"):
         assert f'<option value="{fit}"' in html
+
+
+@pytest.mark.parametrize(("on_the_plate", "said"), [
+    ([BOAT["name"]], "not on the plate yet"),
+    ([BOAT["name"], BOAT["parts"][0]["file"].removesuffix(".stl")], "from an earlier split"),
+])
+def test_a_new_split_says_what_the_plate_holds(on_the_plate, said):
+    expression = f"beforeLanding({json.dumps(BOAT)}, {json.dumps(on_the_plate)})"
+    assert said in call(("fromResult", "whatLanded", "beforeLanding"), expression)
+
+
+WHITE, RED = {"filament": 1, "color": "#ffffff"}, {"filament": 2, "color": "#ff0000"}
+
+
+@pytest.mark.parametrize(("state", "filaments"), [
+    ({"result": {"base": WHITE, "found": [RED]}, "ledger": None, "known": []}, [1, 2]),
+    ({"result": None, "ledger": {"base": WHITE, "colors": [RED]}, "known": []}, [1, 2]),
+    ({"result": None, "ledger": None, "known": [WHITE, RED]}, [1, 2]),
+    ({"result": None, "ledger": None, "known": []}, []),
+])
+def test_splitting_again_keeps_the_colors_already_known(state, filaments):
+    expression = f"knownColors({json.dumps(state)}).map(row => row.filament)"
+    assert call(("knownColors",), expression) == filaments
+
+
+@pytest.mark.parametrize(("seq", "taken"), [(7, True), (6, True), (5, False)])
+def test_a_color_reading_overtaken_by_split_is_still_taken(seq, taken):
+    assert call(("isCurrentReading",), f"isCurrentReading({{seq: 7, overtaken: 6}}, {seq})") is taken

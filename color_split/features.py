@@ -44,7 +44,10 @@ _CELL = 0.1  # mm grid of the cap surface
 
 def conform(corners: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Weld leaf triangles (T,3,3) into (V, F, parent): T-junctions from paint subdivision are
-    fanned around the triangle's centroid so every edge is shared by two triangles."""
+    fanned around the triangle's centroid so every edge is shared by two triangles.
+
+    A triangle with two corners in one place is left out: its other two edges are one edge run
+    both ways, so its neighbors meet there without it."""
     corners = np.asarray(corners, dtype=np.float64).reshape(-1, 3, 3)
 
     def keys(p):
@@ -60,9 +63,17 @@ def conform(corners: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     batch, bp = corners, np.arange(len(corners))
     out, out_parent = [], []
     while len(batch):
+        start = hashed(batch.reshape(-1, 3)).reshape(-1, 3)
+        end = start[:, [1, 2, 0]]
+        real = (start != end).all(axis=1)
+        batch, bp, start, end = batch[real], bp[real], start[real], end[real]
         mids = 0.5 * (batch + batch[:, [1, 2, 0]])
         h = hashed(mids.reshape(-1, 3))
         hit = (known[np.minimum(np.searchsorted(known, h), len(known) - 1)] == h).reshape(-1, 3)
+        # The middle of an edge too short to halve is one of its own ends, and no T-junction.
+        # Fanned all the same, it would come back shorter by nothing, forever.
+        h = h.reshape(-1, 3)
+        hit &= (h != start) & (h != end)
         plain = ~hit.any(axis=1)
         out.append(batch[plain])
         out_parent.append(bp[plain])
@@ -815,7 +826,7 @@ def find_features(V, F, S, base_state: int, cut_smooth: bool = True) -> Findings
             if reason is not None or solid is None or solid.is_empty():
                 cutter = film() if reason != "border does not close" else None
                 if cutter is None:
-                    findings.notes.append(f"color {colour} at {where}: {reason or 'caps do not meet'}")
+                    findings.notes.append(f"color {colour} at {where}: no clean cut was found here")
                     findings.unsafe[colour] = findings.unsafe.get(colour, 0) + 1
                     findings.failed.append(where)
                     continue
@@ -830,10 +841,27 @@ def find_features(V, F, S, base_state: int, cut_smooth: bool = True) -> Findings
     return findings
 
 
-def colour_film(V, F, normals, area, mask) -> manifold3d.Manifold | None:
-    """The solid a color patch claims inside a feature painted in several colors: its
-    surface closed by a film across its border (with the other colors and the base)."""
+def colour_films(V, F, normals, area, mask) -> tuple[list[tuple[manifold3d.Manifold, float]], int]:
+    """The solids a color claims inside a feature painted in several colors, one for each of
+    its patches (the spots of a mushroom's cap) with that patch's painted area, and how many
+    patches no film can close."""
     a, b, edges = edge_pairs(F)
+    inside = mask[a] & mask[b]
+    patch_of = components(len(F), a[inside], b[inside])
+    films, open_patches = [], 0
+    for patch in np.unique(patch_of[mask]):
+        mine = patch_of == patch
+        film = _patch_film(V, F, normals, area, mine, a, b, edges)
+        if film is None:
+            open_patches += 1
+        else:
+            films.append((film, float(area[mine].sum())))
+    return films, open_patches
+
+
+def _patch_film(V, F, normals, area, mask, a, b, edges) -> manifold3d.Manifold | None:
+    """The patch's surface closed by a film across its border (with the other colors and the
+    base), or None where the border is not one loop."""
     cross_ab = mask[a] & ~mask[b]
     cross_ba = mask[b] & ~mask[a]
     rt = np.r_[a[cross_ab], b[cross_ba]]

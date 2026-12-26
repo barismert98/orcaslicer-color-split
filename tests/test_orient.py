@@ -62,3 +62,36 @@ def test_dowel_holes_do_not_flip_a_piece_off_its_contact_face():
     base, piece = dowels.drill(base, piece, found)
     V, F = to_mesh(piece)
     assert orient.lay_flat(V, F, base) is V
+
+
+def cup_over_a_ball():
+    """A cap whose underside is the hollow a ball left: it touches the bed at its rim only."""
+    cap = manifold3d.Manifold.sphere(5, 48)
+    return cap - manifold3d.Manifold.sphere(9, 48).translate((0, 0, -9))
+
+
+def on_two_posts(gap: float):
+    """A bar carried by one post at its end; ``gap`` is how far a second one stops above the bed."""
+    bar = manifold3d.Manifold.cube((20, 4, 2)).translate((0, 0, 8))
+    first = manifold3d.Manifold.cube((4, 4, 8.5))
+    second = manifold3d.Manifold.cube((4, 4, 8.5 - gap)).translate((16, 0, gap))
+    return bar + first + second
+
+
+def test_a_part_that_stands_on_a_face_needs_no_supports():
+    assert not orient.needs_supports(*to_mesh(manifold3d.Manifold.cube((10, 10, 4))))
+    assert not orient.needs_supports(*to_mesh(on_two_posts(gap=0)))
+
+
+def test_a_part_with_an_all_but_empty_first_layer_needs_supports():
+    assert orient.needs_supports(*to_mesh(manifold3d.Manifold.sphere(5, 48)))
+    assert orient.needs_supports(*to_mesh(cup_over_a_ball().rotate((15, 0, 0))))
+
+
+def test_a_part_with_a_piece_starting_in_mid_air_needs_supports():
+    assert orient.needs_supports(*to_mesh(on_two_posts(gap=3)))
+
+
+def test_where_the_part_stands_in_the_model_does_not_matter():
+    V, F = to_mesh(on_two_posts(gap=0))
+    assert not orient.needs_supports(V + [100, -50, 37], F)

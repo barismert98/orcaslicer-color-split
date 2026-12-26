@@ -76,6 +76,10 @@ def install(monkeypatch, tmp_path, fixture_3mf, objects):
         def is_mm_painted(self):
             return self._painted
 
+        def instances(self):
+            box = types.SimpleNamespace(min=(100.0, 100.0, 0.0), max=(150.0, 150.0, 40.0))
+            return [types.SimpleNamespace(bounding_box=lambda: box)]
+
     class Model:
         def objects(self):
             return [Obj(n, p) for n, p in objects]

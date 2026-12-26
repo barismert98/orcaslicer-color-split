@@ -110,3 +110,12 @@ def test_a_thin_base_gets_a_shallower_hole():
     piece = manifold3d.Manifold.cube((8, 8, 8)).translate((6, 6, 5.02))
     [dowel] = dowels.find(piece, base)
     assert dowel.depth == 3.0
+
+
+@pytest.mark.parametrize("joined_by", [dowels.join, dowels.unjoined])
+def test_leftover_shells_too_small_to_print_take_no_number(joined_by):
+    base = manifold3d.Manifold.cube([40, 40, 10])
+    shell = manifold3d.Manifold.cube([0.01, 0.01, 0.01]).translate([5, 5, 30])
+    tower = manifold3d.Manifold.cube([20, 20, 20]).translate([10, 10, 10])
+    joined = joined_by(base, {2: manifold3d.Manifold.compose([shell, tower])})
+    assert len(joined.joints) == 1

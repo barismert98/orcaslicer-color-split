@@ -49,7 +49,7 @@ footer{margin-top:52px;padding-top:16px;border-top:1px solid var(--line);font-si
 <header>
  <svg viewBox="0 0 100 100" aria-hidden="true"><rect width="100" height="100" fill="#1F47B8"/><g transform="translate(50 50) scale(0.8744) translate(-50.000 -54.000)"><path d="M46 18A32 32 0 0 0 46 82Z" fill="#FF7A59"/><path d="M54 26A32 32 0 0 1 54 90Z" fill="#F4F1EA"/></g></svg>
  <div><h1>Color Split: How-to guide</h1>
-  <p class="lede">Turn a color-painted model into separate printable parts, one per color. Version 1.4.0, OrcaSlicer 2.5.0 or later.</p></div>
+  <p class="lede">Turn a color-painted model into separate printable parts, one per color. Version 1.5.0, OrcaSlicer 2.5.0 or later.</p></div>
 </header>
 
 <nav aria-label="Contents"><ol>
@@ -61,149 +61,171 @@ footer{margin-top:52px;padding-top:16px;border-top:1px solid var(--line);font-si
  <li><a href="#trouble">Troubleshooting</a></li>
 </ol></nav>
 
-<p>The screenshots on this page come from OrcaSlicer 2.5.3 with Color Split 1.4.0, using the plugin's own
-sample model <code>examples/split_test.3mf</code>: a plate with a painted chimney, a painted box, a painted
-stripe and a box under a bridge. The pictures of the tab bar, the painted sample, the progress panel and the import dialog are older, from Color Split 1.3.1 on OrcaSlicer 2.5.2: filament 2 is red in them and black in the newer ones.</p>
-
+<p>The screenshots come from OrcaSlicer 2.5.3 with Color Split 1.5.0 and one of the plugin's own sample models, <code>mushroom_house.3mf</code>: a mushroom painted in five colors. Only the picture of the tab bar is older.</p>
+<p><strong>Coming from 1.4.0?</strong> Split no longer puts the parts on the plate by itself. It shows them first, and two buttons bring them in: see <a href="#first">step 4</a>.</p>
 <h2 id="install"><span class="n">1</span>Install and activate</h2>
-<ol class="steps">
- <li>Open the Color Split page on Orca Cloud and press <b>Subscribe</b>.</li>
- <li>Sign in to OrcaSlicer 2.5.0 or later with the same account.</li>
- <li>Activate the plugin on the Plugins tab.</li>
- <li>On first activation OrcaSlicer installs the libraries the plugin needs (numpy, manifold3d and scipy) with
-  its bundled <code>uv</code> tool. This needs internet access and took about 8&nbsp;seconds in our test.
-  The plugin then asks once for permission to start a background thread, so a split does not freeze the window.</li>
+<ol>
+<li>Open the Color Split page on Orca Cloud and press <strong>Subscribe</strong>.</li>
+<li>Sign in to OrcaSlicer 2.5.0 or later with the same account.</li>
+<li>Activate the plugin on the Plugins tab.</li>
+<li>On first activation OrcaSlicer installs the libraries the plugin needs (numpy, manifold3d and scipy) with its bundled <code>uv</code> tool. This needs internet access and took about 8 seconds in our test. The plugin then asks once for permission to start a background thread, so a split does not freeze the window.</li>
 </ol>
-
 <h2 id="tab"><span class="n">2</span>Where the tab is</h2>
-<p>A <b>Color Split</b> tab appears in OrcaSlicer's top bar, next to Prepare, Preview, Device, Project and Calibration.</p>
+<p>A <strong>Color Split</strong> tab appears in OrcaSlicer's top bar, next to Prepare, Preview, Device, Project and Calibration.</p>
 <figure><img src="01-tab.png" width="880" height="72" alt="OrcaSlicer's top bar with the Color Split tab after Calibration">
- <figcaption>The Color Split tab sits at the end of the top bar.</figcaption></figure>
-<p>The same split is also in the Plugins menu as a dialog. This guide uses the tab, which also shows the
-colors before you split and the result afterwards.</p>
-
+<figcaption>The Color Split tab sits at the end of the top bar.</figcaption></figure>
+<p>The same split is also in the Plugins menu as a dialog. This guide uses the tab, which also shows the colors before you split and the result afterwards.</p>
 <h2 id="first"><span class="n">3</span>Your first split</h2>
 <ol class="steps">
- <li><b>Paint the model.</b> On the Prepare tab, select the object and use OrcaSlicer's color painting tool
-  (<kbd>N</kbd>). Give each region the filament it should print in. Unpainted surface stays with the object's
-  own filament and becomes the base.
-  <figure><img src="02-painted.png" width="980" height="470" alt="The sample model on a Cool Plate SuperTack, with red paint on a chimney, a box and a stripe">
-   <figcaption>The sample: white base (filament&nbsp;1) with red paint (filament&nbsp;2).</figcaption></figure></li>
- <li><b>Open the Color Split tab and pick the object.</b> Only objects with color painting are listed. The tab
-  reads the colors straight away: each filament, its real color, and how much of the surface it covers. The
-  right side says what Color Split will try for each color.
-  <figure><img src="03-tab-ready.png" width="1600" height="960" alt="The Color Split tab listing Base at 87.6% and Filament 2 at 12.4% of the surface, with settings on the right">
-   <figcaption>Ready to split: base 87.6% of the surface, filament 2 12.4%.</figcaption></figure>
-  Not every color can become a part. Flat paint that encloses no volume, and colors too thin to stand alone,
-  stay painted. The tab tells you which ones after the split.</li>
- <li><b>Press Split.</b> The button carries the object's name. Progress shows the real steps: reading the
-  project, decoding paint, building parts, writing files. <b>Cancel</b> stops it, and nothing is written.
-  <figure class="small"><img src="04-splitting.png" width="440" height="880" alt="The right column during a split: Splitting split_test, Step 1 of 4: Reading project">
-   <figcaption>Step 1 of 4 while splitting.</figcaption></figure></li>
- <li><b>Read the result.</b> Each row now says what came out: the part written, its pieces and volume, or that the
-  color stayed painted. Notes below explain anything special.
-  <figure><img src="05-done.png" width="1586" height="922" alt="The finished split: a row for the base and one for filament 2 with the parts made, notes, and an Added to the plate panel with the next steps">
-   <figcaption>The sample gives a base, three color pieces and three dowels. The stripe painted on the flat top stays painted on the base. The output folder is hidden here.</figcaption></figure></li>
- <li><b>Choose “Import geometry only”.</b> With <b>Add parts to the plate</b> on, OrcaSlicer may ask how to
-  load the parts. Pick <b>Import geometry only</b> and press OK. <b>Open as project</b> replaces your current
-  project with the parts.
-  <figure class="small"><img src="06-import-geometry.png" width="356" height="235" alt="OrcaSlicer's Drop project file dialog with Import geometry only selected">
-   <figcaption>Keep “Import geometry only”.</figcaption></figure></li>
- <li><b>Delete the original first.</b> The parts land in the middle of the plate, on top of the original, and OrcaSlicer warns that objects are too close. The original would print together with the parts, so delete it: select the entry with your model's name in the object list and press <kbd>Delete</kbd>. The result panel lists this as its first step.
-  <figure><img src="08-overlap.png" width="1200" height="960" alt="The parts on top of the original on the plate, with OrcaSlicer's warning that an object is too close to others">
-   <figcaption>The parts on top of the original, and OrcaSlicer's collision warning.</figcaption></figure></li>
- <li><b>Check the parts.</b> Each part is now an object of its own, on its own filament: the base, every color piece, and the dowels. The color parts lie flat on the bed, and the parts sit in rows. Slice them together, or give each color a plate of its own (see section 5).
-  <figure><img src="10-parts.png" width="1600" height="960" alt="The sample's parts on the plate after the original is deleted: the base, three color pieces and three dowels">
-   <figcaption>The sample's parts with the original deleted.</figcaption></figure></li>
- <li><b>Save the project.</b> The parts are not saved until you save. The STL files and the split project also stay in the output folder, which <b>Open folder</b> shows.</li>
- <li><b>Join the printed parts.</b> Press a dowel into each hole of the base, then push the color parts onto the dowels. If the dowels are too tight or too loose on your printer, split again with another <b>Dowel joints</b> setting.</li>
+<li>
+<p><strong>Paint the model.</strong> On the Prepare tab, select the object and use OrcaSlicer's color painting tool (<kbd>N</kbd>). Give each region the filament it should print in. Unpainted surface stays with the object's own filament and becomes the base.</p>
+</li>
+<li>
+<p><strong>Open the Color Split tab and pick the object.</strong> Only objects with color painting are listed. The tab shows the model in 3D with its paint, and lists each filament with the share of the surface it covers.</p>
+<figure><img src="03-tab-ready.png" width="1600" height="1000" alt="The Color Split tab with the painted mushroom house in 3D and its five colors in a list">
+<figcaption>Ready to split.</figcaption></figure>
+</li>
+<li>
+<p><strong>Press Split and look at the parts.</strong> The tab names the step it is on, and <strong>Cancel</strong> stops it. When it is done, pull the slider from <strong>Together</strong> to <strong>Apart</strong>. Drag the model to turn it, and point at a color in the list to see its part. Each row says what the color became, how it is joined, or why it stays painted on the base.</p>
+<figure><img src="05-done.png" width="1600" height="1000" alt="The split mushroom house pulled apart, with a numbered part for each piece and the list of colors beside it">
+<figcaption>The parts pulled apart. Nothing on the plate has changed yet.</figcaption></figure>
+</li>
+<li>
+<p><strong>Choose how the parts come in.</strong> There are two ways, and OrcaSlicer asks how to load the file each time.</p>
+<p><strong>Open as a project</strong> gives each filament a plate of its own, with the dowels on the base's plate. In OrcaSlicer's question choose <strong>Open as project</strong>. This replaces the project you have open, and OrcaSlicer offers to save that one first. Slice all plates and print them one after another, one spool each: no filament changes and nothing flushed.</p>
+<figure><img src="11-plates.png" width="1600" height="1000" alt="OrcaSlicer with the parts of the mushroom house on five plates, sliced">
+<figcaption>One plate per filament, sliced.</figcaption></figure>
+<p><strong>Add to this plate</strong> keeps your project and puts the parts beside the model. In OrcaSlicer's question choose <strong>Import geometry only</strong>. Parts of different colors then share a plate, so an AMS still changes filament. <strong>Delete the original model</strong> before you slice, or it prints together with its parts: select it in the object list and press <kbd>Delete</kbd>.</p>
+<figure><img src="10-parts.png" width="1600" height="1000" alt="The parts of the mushroom house on the plate, beside the painted original">
+<figcaption>The parts beside the painted original.</figcaption></figure>
+<p>Afterwards the tab says what is on the plate and what is left to do.</p>
+</li>
+<li>
+<p><strong>Save the project.</strong> The parts are not in your project file until you save. The STL files and the ready-made projects also stay in the output folder, which <strong>Open the folder with the STL files</strong> shows.</p>
+</li>
+<li>
+<p><strong>Print and join.</strong> <strong>Open assembly guide</strong> opens a page in your browser with what to print in which filament, and which part goes where, step by step. It is one file, so you can send it to your phone or print it on paper. Press the dowels into the base, then push the color parts onto them. If a dowel hole has support in it, clear it first. Parts that say they have no dowel are glued.</p>
+</li>
 </ol>
-
+<h3>Splitting the same model again</h3>
+<p>Parts of an earlier split stay on the plate until you delete them. This is also true for a project saved with Color Split 1.4.0. The tab says so after the new split. Delete the old parts before you add the new ones, or both print.</p>
 <h2 id="settings"><span class="n">4</span>Key settings</h2>
 <div class="table"><table>
- <thead><tr><th>Setting</th><th>What it does</th><th>Default</th></tr></thead>
- <tbody>
-  <tr><td><b>Surface paint: Cut</b></td><td>Painted regions are cut along their paint border and the opening is
-   closed. Flat paint that encloses no volume stays painted on the base.</td><td>On</td></tr>
-  <tr><td><b>Surface paint: Raise</b></td><td>Surface paint becomes a part on top of the surface, the set thickness tall.</td><td></td></tr>
-  <tr><td><b>Surface paint: Inlay</b></td><td>Surface paint sinks into the base as a flush inlay. Painted engravings
-   are filled.</td><td></td></tr>
-  <tr><td><b>Thickness</b></td><td>For Raise and Inlay, 0.2 to 5&nbsp;mm.</td><td class="num">0.6 mm</td></tr>
-  <tr><td><b>Take out buried parts whole</b></td><td>A ball sunk past its middle comes out whole, and the base is cut
-   through it so the ball fits between the two halves of its socket.</td><td>Off</td></tr>
-  <tr><td><b>Dowel joints</b></td><td>Matching blind holes in the base and in each color part, and 3 mm dowels as objects of their own, printed lying down. Snug, Normal and Loose set the play between dowel and hole: 0.10, 0.15 and 0.25 mm on the radius. Off leaves the parts without holes.</td><td>Normal</td></tr>
-  <tr><td><b>Lay color parts flat</b></td><td>Turns each color part to print on the flat face that met the base, or on the flat face that needs the least support. The base keeps its orientation.</td><td>On</td></tr>
-  <tr><td><b>Add parts to the plate</b></td><td>Places the parts on the plate, each as an object of its own (Windows). Turned off, or on
-   other systems, import <code>&lt;object&gt;_split.3mf</code> from the output folder with File → Import → Import 3MF/STL
-   (<kbd>Ctrl</kbd>+<kbd>I</kbd>).</td><td>On</td></tr>
- </tbody></table></div>
+<thead>
+<tr>
+<th>Setting</th>
+<th>What it does</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Surface paint: Cut out</strong></td>
+<td>Painted regions are cut along their paint border and the opening is closed. Flat paint that encloses no volume stays painted on the base.</td>
+<td>On</td>
+</tr>
+<tr>
+<td><strong>Surface paint: Raise</strong></td>
+<td>Surface paint becomes a part on top of the surface, the set thickness tall.</td>
+<td></td>
+</tr>
+<tr>
+<td><strong>Surface paint: Inlay</strong></td>
+<td>Surface paint sinks into the base as a flush inlay. Painted engravings are filled.</td>
+<td></td>
+</tr>
+<tr>
+<td><strong>Thickness</strong></td>
+<td>For Raise and Inlay, 0.2 to 5 mm.</td>
+<td>0.6 mm</td>
+</tr>
+<tr>
+<td><strong>Take out buried parts whole</strong></td>
+<td>A ball sunk past its middle comes out whole, and the base is cut through it so the ball fits between the two halves of its socket.</td>
+<td>Off</td>
+</tr>
+<tr>
+<td><strong>Dowels</strong></td>
+<td>Matching blind holes in the base and in each color part, and 3 mm dowels as objects of their own, printed lying down. Snug, Normal and Loose set the play between dowel and hole: 0.10, 0.15 and 0.25 mm on the radius. Off leaves the parts without holes.</td>
+<td>Normal</td>
+</tr>
+<tr>
+<td><strong>Lay color parts flat</strong></td>
+<td>Turns each color part to print on the flat face that met the base, or on the flat face that needs the least support. The base keeps its orientation.</td>
+<td>On</td>
+</tr>
+</tbody>
+</table></div>
 <p>After a split the settings fold into one line. Click it to open them again.</p>
-<p>After a split that prints in two or more filaments, the result panel also lists <b>Print settings to change</b>. For now that is the prime tower: when the active process preset has it off, <b>Apply</b> asks first and then turns it on. The preset is changed, not saved.</p>
-
+<p>When the parts are on one plate in two or more filaments and the prime tower is off in the active process preset, the tab offers to turn it on. <strong>Apply</strong> asks first. The preset is changed, not saved.</p>
 <h2 id="printing"><span class="n">5</span>Printing on an X1C with AMS</h2>
-<p>Tested setup: Bambu Lab X1 Carbon, 0.4&nbsp;mm nozzle, <code>0.20mm Standard @BBL X1C</code>, Bambu PLA Basic in
-two AMS slots, Cool Plate SuperTack, prime tower on.</p>
-<figure><img src="09-preview.png" width="1600" height="960" alt="Preview of the sliced split parts on a Cool Plate SuperTack with the prime tower and a filament summary">
- <figcaption>The split parts of the sample, sliced on one plate with the prime tower.</figcaption></figure>
-
-<h3>The parts together on one plate</h3>
-<p>Each part is on its own filament, but parts of both colors share layers, so the AMS still swaps filament.
-For the sample, OrcaSlicer reported:</p>
+<p>Tested setup: Bambu Lab X1 Carbon, 0.4 mm nozzle, <code>0.20mm Standard @BBL X1C</code>, Bambu PLA Basic in two AMS slots, Cool Plate SuperTack, prime tower on.</p>
+<h3>One plate per filament</h3>
+<p>This is what <strong>Open as a project</strong> makes. There are no filament changes, so nothing is flushed and no prime tower is needed. For the sample cactus, <code>potted_cactus.3mf</code>, OrcaSlicer reported:</p>
 <div class="table"><table>
- <thead><tr><th></th><th>Model</th><th>Flushed</th><th>Prime tower</th><th>Total</th></tr></thead>
- <tbody>
-  <tr><td>Filament 1 (white)</td><td class="num">10.31 g</td><td class="num">4.23 g</td><td class="num">2.13 g</td><td class="num">16.66 g</td></tr>
-  <tr><td>Filament 2</td><td class="num">1.96 g</td><td class="num">4.36 g</td><td class="num">1.29 g</td><td class="num">7.61 g</td></tr>
-  <tr><td><b>Total</b></td><td class="num"><b>12.27 g</b></td><td class="num"><b>8.58 g</b></td><td class="num"><b>3.42 g</b></td><td class="num"><b>24.27 g</b></td></tr>
- </tbody></table></div>
-<p>That is 65 filament changes and 2&nbsp;h&nbsp;5&nbsp;min in total, of which 7&nbsp;min&nbsp;15&nbsp;s is preparation.</p>
-
+<thead>
+<tr>
+<th></th>
+<th>Filament</th>
+<th>Filament changes</th>
+<th>Time</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Painted model with AMS</td>
+<td>41.97 g, of which 19.17 g is waste</td>
+<td>69</td>
+<td>2 h 47 min</td>
+</tr>
+<tr>
+<td>Split, one plate per filament</td>
+<td>about 24.3 g</td>
+<td>0</td>
+<td>1 h 19 min</td>
+</tr>
+</tbody>
+</table></div>
+<p>The times are the slicer's estimates. Changing the spool and the plate between prints is not in them.</p>
+<h3>All parts on one plate</h3>
+<p>This is what <strong>Add to this plate</strong> makes. Each part has its own filament, but parts of different colors share layers, so the AMS still changes filament and flushes. For the small sample <code>split_test.3mf</code> in two filaments, that came to 12.27 g of parts, 8.58 g flushed and 3.42 g of prime tower, with 65 filament changes in 2 h 5 min.</p>
+<figure><img src="09-preview.png" width="1600" height="960" alt="Preview of the small sample's parts on one plate with the prime tower and a filament summary">
+<figcaption>The small sample on one plate with the prime tower, sliced with Color Split 1.4.0. Its parts are the same in 1.5.0.</figcaption></figure>
 <h3>Tips</h3>
 <ul>
- <li><b>Fewer swaps:</b> a plate that holds parts of only one color has no filament changes and needs no prime
-  tower. Printing the base on one plate and the colored parts on another trades the flush waste above for a
-  second print. For the sample, the three color parts alone sliced to 1.88&nbsp;g and 14&nbsp;min, with no prime tower and nothing flushed. Each part is an object of its own, so add a plate and move the color parts to it. The dowels are in the base's filament and stay with the base. Join the parts afterwards with the dowels.</li>
- <li><b>Prime tower:</b> keep it on while both colors share a plate. It stabilizes the nozzle after each swap. In this
-  preset it is 35&nbsp;mm wide with a 3&nbsp;mm brim and a 45&nbsp;mm³ prime volume. Leave space on the plate for it.</li>
- <li><b>Cool Plate SuperTack:</b> select it as the plate type, so the bed temperature matches. With Bambu PLA Basic the
-  preset uses 45&nbsp;°C for every layer, and 220&nbsp;°C for the nozzle.</li>
- <li><b>Small pieces:</b> a color can come out as several small pieces (three in the sample). Check the Preview for
-  pieces that need a brim before printing.</li>
- <li><b>Painted stripes:</b> paint that stays on the base still prints in color, so it still causes swaps. Raise or
-  Inlay turns it into a part.</li>
+<li><strong>Prime tower:</strong> keep it on while different colors share a plate. It stabilizes the nozzle after each swap. In this preset it is 35 mm wide with a 3 mm brim and a 45 mm³ prime volume. Leave space on the plate for it.</li>
+<li><strong>Cool Plate SuperTack:</strong> select it as the plate type, so the bed temperature matches. With Bambu PLA Basic the preset uses 45 °C for every layer, and 220 °C for the nozzle.</li>
+<li><strong>Supports:</strong> a part that cannot stand on the bed without support gets it switched on for itself. The other parts print without.</li>
+<li><strong>Small pieces:</strong> a color can come out as several small pieces, like the spots on the mushroom's cap. Check the Preview for pieces that need a brim before printing.</li>
+<li><strong>Paint that stays on the base</strong> still prints in color, so it still causes filament changes. Raise or Inlay turns it into a part, and the tab has a button for that next to the color.</li>
 </ul>
-
 <h2 id="trouble"><span class="n">6</span>Troubleshooting</h2>
-<dl class="trouble">
- <dt>The plugin does not activate, or the Color Split tab never appears</dt>
- <dd>
-  <p>On first activation OrcaSlicer downloads numpy, manifold3d and scipy from the Python Package Index (PyPI) with
-   its bundled <code>uv</code>. This needs internet access and takes about 10 to 20&nbsp;seconds.</p>
-  <div class="note"><b>Known failure mode, not yet confirmed</b>Activation can fail when the computer is offline,
-   behind a proxy, or when a firewall blocks <code>uv</code>.</div>
-  <p>What to try:</p>
-  <ol>
-   <li>Get online, or allow OrcaSlicer and <code>uv.exe</code> (in OrcaSlicer's <code>resources\tools\uv</code> folder) through
-    the proxy or firewall.</li>
-   <li>Restart OrcaSlicer and activate the plugin again.</li>
-   <li>If it still fails, open <b>Help → Show Configuration Folder</b>, then the <code>log</code> folder, and send the
-    newest <code>debug_…</code> file, or the lines around “Installing Python packages via uv”.</li>
-  </ol>
- </dd>
- <dt>“No object on the plate has color painting.”</dt>
- <dd>Paint the object with the color painting tool first, then press ↻ next to the object list.</dd>
- <dt>“The object's mesh is not closed.”</dt>
- <dd>Repair it first: right-click the object, choose Fix model, and split again.</dd>
- <dt>A color shows “Stayed painted”</dt>
- <dd>Its paint encloses no volume, or it is too thin to be a part. The notes say which. For flat paint, choose
-  Raise or Inlay and split again.</dd>
- <dt>The dowels are too tight or too loose</dt>
- <dd>Split again with <b>Dowel joints</b> set to Loose when the dowels are too tight, or to Snug when they fall out. Off gives parts without holes, to glue.</dd>
- <dt>The parts are not on the plate</dt>
- <dd>Import <code>&lt;object&gt;_split.3mf</code> from the output folder with File → Import → Import 3MF/STL
-  (<kbd>Ctrl</kbd>+<kbd>I</kbd>). When adding them failed, the tab says so and puts that path on the clipboard.</dd>
-</dl>
+<p><strong>The plugin does not activate, or the Color Split tab never appears</strong></p>
+<p>On first activation OrcaSlicer downloads numpy, manifold3d and scipy from the Python Package Index (PyPI) with its bundled <code>uv</code>. This needs internet access and takes about 10 to 20 seconds.</p>
+<p class="note"><b>Known failure mode, not yet confirmed.</b> Activation can fail when the computer is offline, behind a proxy, or when a firewall blocks <code>uv</code>.</p>
 
+<p>What to try:</p>
+<ol>
+<li>Get online, or allow OrcaSlicer and <code>uv.exe</code> (in OrcaSlicer's <code>resources\tools\uv</code> folder) through the proxy or firewall.</li>
+<li>Restart OrcaSlicer and activate the plugin again.</li>
+<li>If it still fails, open <strong>Help → Show Configuration Folder</strong>, then the <code>log</code> folder, and send the newest <code>debug_…</code> file, or the lines around “Installing Python packages via uv”.</li>
+</ol>
+<p><strong>“No painted object on the plate.”</strong></p>
+<p>Paint the object with the color painting tool first, then press ↻ next to the object list.</p>
+<p><strong>“The object's mesh is not closed.”</strong></p>
+<p>Repair it first: right-click the object, choose Fix model, and split again.</p>
+<p><strong>A color stays painted on the base</strong></p>
+<p>Its paint encloses no volume, or it is too thin to be a part. The color's row says which. For flat paint, the button next to it makes a raised or inlaid part.</p>
+<p><strong>The dowels are too tight or too loose</strong></p>
+<p>Split again with <strong>Dowels</strong> set to Loose when the dowels are too tight, or to Snug when they fall out. Off gives parts without holes, to glue.</p>
+<p><strong>The parts are not on the plate</strong></p>
+<p>They come in only when you press <strong>Open as a project</strong> or <strong>Add to this plate</strong> after the split. The buttons load files into OrcaSlicer on Windows. On other systems, or when loading failed, open a file from the output folder yourself: <code>&lt;object&gt;_plates.3mf</code> with File → Open Project, or <code>&lt;object&gt;_parts.3mf</code> with File → Import → Import 3MF/STL (<kbd>Ctrl</kbd>+<kbd>I</kbd>).</p>
+<p><strong>Everything came in on one plate</strong></p>
+<p>The question was answered with <strong>Import geometry only</strong>. Press <strong>Open as a project</strong> again and choose <strong>Open as project</strong>.</p>
+<p><strong>OrcaSlicer says an object “has floating regions”</strong></p>
+<p>The notice is about the shape of that part, and the slice still goes through. It appears for the base of the sample cactus, where the only region that starts in mid-air is a sliver of 0.05 mm² at the edge of the mouth. Look at that part's layers in the preview before you turn on supports for it.</p>
+<p><strong>A part says it has no dowel</strong></p>
+<p>The surface where it meets the base is too small or too thin for a dowel. Glue it in place.</p>
 <footer>Color Split is free and open source, GPL-3.0-or-later. Source, issues and releases:
  <a href="https://github.com/barismert98/orcaslicer-color-split">github.com/barismert98/orcaslicer-color-split</a>.</footer>
 </div></body></html>

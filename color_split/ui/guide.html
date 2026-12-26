@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Assembly guide</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f6f4;--stage:#e9ecea;--card:#fff;--ink:#1d2322;--muted:#65706d;--line:#d9dedc;--accent:#00796b}
+@media (prefers-color-scheme:dark){:root{--bg:#1c1f1f;--stage:#454c4a;--card:#262a2a;--ink:#edf0ef;--muted:#9ca8a5;--line:#3a4140;--accent:#4db6a6}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,sans-serif}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(320px,440px);max-width:1280px;margin:0 auto}
+.stage{position:sticky;top:0;height:100vh;height:100dvh;display:flex;flex-direction:column;padding:20px}
+.view{position:relative;flex:1;min-height:0;background:var(--stage);border-radius:14px;overflow:hidden;margin-bottom:14px}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;outline-offset:-2px}
+.tags{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.tags span{position:absolute;transform:translate(-50%,-50%);background:var(--ink);color:var(--bg);font-size:13px;font-weight:600;border-radius:9px;padding:0 7px}
+.tags .faint{opacity:.25}
+.bar{display:flex;gap:12px;align-items:center;color:var(--muted);font-size:14px}
+input[type=range]{appearance:none;height:18px;margin:0;background:none;cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:var(--line)}
+input[type=range]::-webkit-slider-thumb{appearance:none;width:16px;height:16px;margin-top:-6px;border-radius:50%;background:var(--accent)}
+input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:var(--line)}
+input[type=range]::-moz-range-thumb{width:16px;height:16px;border:0;border-radius:50%;background:var(--accent)}
+.bar input{flex:1}
+.words{padding:32px 24px 60px}
+h1{font-size:28px;line-height:1.2;margin:0 0 6px;overflow-wrap:anywhere}
+h2{font-size:18px;margin:32px 0 10px}
+p{margin:0 0 10px}.muted{color:var(--muted)}
+ul,ol{list-style:none;margin:0;padding:0}
+.plates li{display:flex;gap:10px;padding:8px 0;border-top:1px solid var(--line)}
+.dot{flex:none;width:18px;height:18px;border-radius:50%;margin-top:3px;border:1px solid var(--muted)}
+.small{font-size:14px;color:var(--muted)}
+.step{display:grid;grid-template-columns:92px 1fr 28px;gap:12px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:10px}
+.step.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.step.done .what{opacity:.5}
+.step button{all:unset;cursor:pointer;display:contents}
+.step img{width:92px;height:76px;object-fit:contain;background:var(--stage);border-radius:7px}
+.step input{width:22px;height:22px;accent-color:var(--accent)}
+.step b{font-size:17px}
+@media (max-width:820px){main{display:block}.stage{height:46vh;height:46dvh;background:var(--bg);z-index:1;padding:8px 12px;border-bottom:1px solid var(--line)}.words{padding:20px 16px 60px}}
+#paper{display:none}
+@media print{#canvas{display:none}#paper{display:block;width:100%;height:100%}.stage{position:static;height:auto;padding:0}.view{margin:0 auto}main{display:block}.bar{display:none}h2,h2+p{break-after:avoid}.step{break-inside:avoid}}
+</style></head><body><main>
+<div class="stage"><div class="view"><canvas id="canvas" aria-label="The model in 3D. Drag to turn it."></canvas><canvas id="paper" aria-hidden="true"></canvas><div class="tags" id="tags"></div></div>
+<label class="bar">Together <input id="apart" type="range" min="0" max="100" value="100" aria-label="How far apart the pieces are"> Apart</label></div>
+<div class="words"><h1 id="title"></h1><p class="muted" id="intro"></p>
+<h2>Print</h2><ul class="plates" id="plates"></ul>
+<h2>Put together</h2><p class="muted" id="how"></p><ol id="steps"></ol></div>
+</main>
+<script>
+__VIEWER__
+const DATA = __DATA__;
+const THUMBNAIL_PIXELS = 184;
+// What fits across an A4 or Letter page inside the usual margins, in CSS pixels.
+const PRINTED_VIEW = {flex: "none", width: "640px", height: "440px"};
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const colors = {};
+for (const p of [...DATA.plates, ...DATA.pieces]) if (p.color) colors[p.filament] = p.color;
+const paper = () => getComputedStyle(document.documentElement).getPropertyValue("--stage").trim();
+let picked = null;
+const viewer = createViewer($("canvas"), $("tags"), {colorOf: f => colors[f], paper, onPick: pick});
+const parts = DATA.pieces.filter(p => p.kind === "color");
+const dowels = DATA.pieces.filter(p => p.kind === "dowel");
+
+function pick(number) {
+  picked = number;
+  if (viewer) viewer.highlight(number || null);
+  document.querySelectorAll(".step").forEach(s => s.classList.toggle("on", +s.dataset.number === number));
+}
+function lengths(list) {
+  return [...new Set(list)].map(mm => `${mm} mm`).join(" and ");
+}
+function instruction(p) {
+  if (!p.dowels.length) return "No dowel: hold it in its place and glue it.";
+  const which = p.dowels.length === 1 ? "its dowel" : `its ${p.dowels.length} dowels`;
+  return `Push ${which} (${lengths(p.dowels)} long) into the base, then push the piece on.`;
+}
+function plateLine(plate) {
+  const on = plate.pieces.map(i => DATA.pieces[i]), held = on.filter(p => p.kind === "dowel").map(p => p.number);
+  const names = on.filter(p => p.kind !== "dowel").map(p => p.kind === "base" ? "Base" : `#${p.number}`);
+  for (const number of new Set(held)) names.push(`${plural(held.filter(n => n === number).length, "dowel")} for #${number}`);
+  const propped = on.filter(p => p.supports).map(p => p.kind === "base" ? "the base" : `#${p.number}`);
+  const notes = [];
+  if (propped.length) notes.push(`Peel the supports off ${propped.join(" and ")}.`);
+  if (plate.swaps) notes.push("Paint stays on this plate, so it still changes filament.");
+  return names.join(", ") + (notes.length ? `. ${notes.join(" ")}` : "");
+}
+
+document.title = `${DATA.name}: assembly guide`;
+$("title").textContent = DATA.name;
+$("intro").textContent = `${plural(parts.length, "colored piece")} on one base${dowels.length ? `, held by ${plural(dowels.length, "printed dowel")}` : ""}.`;
+$("how").textContent = dowels.length ? "Try every piece dry first. If a dowel is loose, a drop of glue holds it." : "Try every piece dry before you glue it.";
+for (const plate of DATA.plates) {
+  const row = el("li"), dot = el("span", "dot"), text = el("div");
+  dot.style.background = plate.color || UNKNOWN_COLOR;
+  text.append(el("div", "", plate.preset ? `${plate.name}: ${plate.preset}` : plate.name),
+    el("div", "small", plateLine(plate)));
+  row.append(dot, text); $("plates").append(row);
+}
+if (viewer) {
+  viewer.load(DATA.about, DATA.chunks);
+  viewer.setApart(1);
+  $("apart").addEventListener("input", e => viewer.setApart(e.target.value / 100));
+  // Paper is laid out without another animation frame, and a resized 3D canvas prints blank: draw at the
+  // printed size and copy the picture onto a plain canvas.
+  const sizeView = size => { Object.assign($("canvas").parentElement.style, size); viewer.redrawNow(); };
+  addEventListener("beforeprint", () => {
+    sizeView(PRINTED_VIEW);
+    const drawn = $("canvas"), paper = $("paper");
+    paper.width = drawn.width;
+    paper.height = drawn.height;
+    paper.getContext("2d").drawImage(drawn, 0, 0);
+  });
+  addEventListener("afterprint", () => sizeView({flex: "", width: "", height: ""}));
+  matchMedia("(prefers-color-scheme:dark)").addEventListener("change", () => viewer.redraw());
+}
+const doneKey = `color-split:${DATA.name}:${DATA.about.triangles}`;
+let done = [];
+try { done = JSON.parse(localStorage.getItem(doneKey)) || []; } catch (e) { /* no storage for local files */ }
+for (const p of parts) {
+  const step = el("li", "step"), button = el("button"), what = el("div", "what"), tick = el("input");
+  step.dataset.number = p.number;
+  const picture = el("img"); picture.alt = "";
+  if (viewer) picture.src = viewer.picture(q => q.number === p.number && q.kind === "color", THUMBNAIL_PIXELS);
+  what.append(el("b", "", `#${p.number}`), el("span", "small", `  Filament ${p.filament}, ${p.size.join(" × ")} mm`), el("div", "", instruction(p)));
+  button.append(picture, what);
+  button.addEventListener("click", () => pick(picked === p.number ? null : p.number));
+  tick.type = "checkbox"; tick.checked = done.includes(p.number); tick.setAttribute("aria-label", `#${p.number} is in place`);
+  step.classList.toggle("done", tick.checked);
+  tick.addEventListener("change", () => {
+    step.classList.toggle("done", tick.checked);
+    done = tick.checked ? [...done, p.number] : done.filter(n => n !== p.number);
+    try { localStorage.setItem(doneKey, JSON.stringify(done)); } catch (e) { /* as above */ }
+  });
+  step.append(button, tick); $("steps").append(step);
+}
+</script></body></html>

@@ -17,11 +17,14 @@ a cylinder as wide as the hole plus its wall fits inside both the piece and the 
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import manifold3d
 import numpy as np
-from scipy.spatial import cKDTree
+
+from .nearest import Samples
+from .solids import MIN_PIECE_VOLUME
 
 DOWEL_DIAMETER_MM = 3.0
 DEPTHS_MM = (4.0, 3.5, 3.0, 2.5)  # each half of a dowel goes this deep; the deepest that fits
@@ -39,8 +42,17 @@ MAX_SAMPLES = 20000      # the spacing grows on big pieces to stay under this
 MAX_TRIES = 12           # places tested with booleans for a single dowel
 FIT_SHARE = 0.995        # share of the wall cylinder that must lie inside the part
 SEGMENTS = 32
+MIN_PULL = 0.2           # mean contact normal shorter than this points nowhere in particular
 PIN_SPACING_MM = 2 * DOWEL_DIAMETER_MM  # between dowels lying side by side on the plate
 _START_MM = 0.01         # holes start this far across the contact, to cut cleanly through it
+
+
+@dataclass(frozen=True)
+class Contact:
+    """Points over a piece's surface, and which of them face the base."""
+    points: np.ndarray
+    normals: np.ndarray
+    touching: np.ndarray
 
 
 @dataclass(frozen=True)
@@ -50,46 +62,91 @@ class Dowel:
     depth: float       # of the hole on each side; the dowel is twice as long
 
 
+@dataclass(frozen=True)
+class Joint:
+    """How one color piece sits on the base: which way it comes off, and its dowels."""
+    colour: int
+    centre: np.ndarray    # of the piece's bounding box, which tells it from the others
+    pull: np.ndarray      # unit vector out of the base
+    dowels: tuple[Dowel, ...]
+
+
 @dataclass
 class Joined:
     base: manifold3d.Manifold
     inlays: dict[int, manifold3d.Manifold]
-    pins: manifold3d.Manifold  # the dowels, lying side by side
+    pins: manifold3d.Manifold  # the dowels, lying side by side, in the order of the joints
     count: int
+    joints: list[Joint]
+
+
+def _printed_pieces(part: manifold3d.Manifold) -> list[manifold3d.Manifold]:
+    """The separate pieces that reach the file. Cutting leaves shells without volume, dropped
+    on export: counted here, they would take numbers and leave gaps between the real ones."""
+    return [piece for piece in part.decompose() if piece.volume() >= MIN_PIECE_VOLUME]
 
 
 def unjoined(base: manifold3d.Manifold, inlays: dict[int, manifold3d.Manifold]) -> Joined:
     """The parts as they are, for a split without dowels."""
-    return Joined(base, inlays, manifold3d.Manifold(), 0)
+    joints = [_joint(colour, piece, base, contact(piece, base), [])
+              for colour, part in inlays.items() for piece in _printed_pieces(part)]
+    return Joined(base, inlays, manifold3d.Manifold(), 0, joints)
+
+
+def _joint(colour: int, piece: manifold3d.Manifold, base: manifold3d.Manifold, touch: Contact,
+           found: list[Dowel]) -> Joint:
+    box = np.array(piece.bounding_box())
+    centre = (box[:3] + box[3:]) / 2
+    normals = touch.normals[touch.touching]
+    pull = -normals.mean(axis=0) if len(normals) else np.zeros(3)
+    if np.linalg.norm(pull) < MIN_PULL:  # held from all sides: no face says which way is out
+        base_box = np.array(base.bounding_box())
+        pull = centre - (base_box[:3] + base_box[3:]) / 2
+    length = np.linalg.norm(pull)
+    return Joint(colour, centre, pull / length if length > 0 else np.array([0.0, 0.0, 1.0]),
+                 tuple(found))
 
 
 def join(base: manifold3d.Manifold, inlays: dict[int, manifold3d.Manifold],
-         clearance: float = CLEARANCE_MM) -> Joined:
+         clearance: float = CLEARANCE_MM,
+         progress: Callable[[int, int], None] | None = None) -> Joined:
     """Drill every color piece that sits on ``base`` and the base under it; make the dowels.
-    ``clearance`` is the radial play between a dowel and its hole."""
-    new_inlays, depths = {}, []
+    ``clearance`` is the radial play between a dowel and its hole. ``progress(done, total)``
+    counts the pieces."""
+    new_inlays, joints = {}, []
+    split = {colour: _printed_pieces(part) for colour, part in inlays.items()}
+    total = sum(map(len, split.values()))
     for colour, part in inlays.items():
-        pieces = part.decompose() if not part.is_empty() else []
         drilled = []
-        for piece in pieces:
-            found = find(piece, base)
+        for piece in split[colour]:
+            if progress:
+                progress(len(joints), total)
+            touch = contact(piece, base)
+            found = find(piece, base, touch)
+            joints.append(_joint(colour, piece, base, touch, found))
             if found:
                 base, piece = drill(base, piece, found, clearance)
-                depths += [d.depth for d in found]
             drilled.append(piece)
         new_inlays[colour] = manifold3d.Manifold.compose(drilled) if drilled else part
-    return Joined(base, new_inlays, pins(depths), len(depths))
+    depths = [dowel.depth for joint in joints for dowel in joint.dowels]
+    return Joined(base, new_inlays, pins(depths), len(depths), joints)
 
 
-def find(piece: manifold3d.Manifold, base: manifold3d.Manifold) -> list[Dowel]:
+def contact(piece: manifold3d.Manifold, base: manifold3d.Manifold) -> Contact:
+    points, normals = _surface_samples(piece)
+    return Contact(points, normals, facing(points, normals, base))
+
+
+def find(piece: manifold3d.Manifold, base: manifold3d.Manifold,
+         touch: Contact | None = None) -> list[Dowel]:
     """Two dowel places on the contact of ``piece`` with ``base`` (so it cannot turn) when it
     is wide enough, else one, else none."""
-    points, normals = _surface_samples(piece)
-    touching = facing(points, normals, base)
+    touch = touch or contact(piece, base)
+    points, normals, touching = touch.points, touch.normals, touch.touching
     if not touching.any():
         return []
     elsewhere = points[~touching]
-    room = (cKDTree(elsewhere).query(points[touching])[0] if len(elsewhere)
+    room = (Samples(elsewhere).distances(points[touching]) if len(elsewhere)
             else np.full(touching.sum(), np.inf))
     wall_radius = DOWEL_DIAMETER_MM / 2 + CLEARANCE_MM + WALL_MM
     roomy = room >= wall_radius

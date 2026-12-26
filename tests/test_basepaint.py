@@ -1,3 +1,4 @@
+import threading
 import tracemalloc
 
 import numpy as np
@@ -60,6 +61,15 @@ def test_new_faces_off_the_surface_are_not_painted():
     assert codes == [None, None]
 
 
+def test_new_face_level_with_paint_beside_it_is_not_painted():
+    """A cut can make a face in the plane of a painted one without lying on it."""
+    V, F = square()
+    out_V, out_F = V + [10.6, 0, 0], F
+    _, codes = basepaint.transfer(np.vstack([V, out_V]), np.vstack([F, out_F + 4]), V, F,
+                                  ["8", "8"], np.array([1, 1]), surface([2, 2]), 1)
+    assert codes == ["8", "8", None, None]
+
+
 def grid_leaves(n):
     """A triangle grid in which every other triangle was split in four: T-junctions everywhere."""
     x, y = np.meshgrid(np.arange(n, dtype=float), np.arange(n, dtype=float), indexing="ij")
@@ -92,3 +102,29 @@ def test_conform_memory_stays_flat():
     _, peak = tracemalloc.get_traced_memory()
     tracemalloc.stop()
     assert peak / len(leaves) < 1300, f"{peak / len(leaves):.0f} bytes per leaf"
+
+
+# A cube's top seen from above, with a triangle that has no area between its two halves.
+_SLIVERS = {
+    "two corners in one place": ([0, 0, 0], [0, 0, 0], [2, 2, 0]),
+    "a corner halfway along its opposite edge": ([0, 0, 0], [2, 2, 0], [1, 1, 0]),
+    "a corner a hair beside the middle of its opposite edge": ([0, 0, 0], [2, 2, 0], [1, 1.000001, 0]),
+    "two corners a hair apart": ([0, 0, 0], [0.000001, 0, 0], [2, 2, 0]),
+}
+
+
+@pytest.mark.parametrize("sliver", _SLIVERS.values(), ids=_SLIVERS.keys())
+def test_conform_ends_on_a_triangle_without_area(sliver):
+    square = [[[0, 0, 0], [2, 0, 0], [2, 2, 0]], [[0, 0, 0], [2, 2, 0], [0, 2, 0]]]
+    leaves = np.array([*square, sliver], dtype=float)
+    found = []
+    # a thread, because without the rule this never comes back
+    worker = threading.Thread(target=lambda: found.append(features.conform(leaves)), daemon=True)
+    worker.start()
+    worker.join(timeout=10)
+    assert found, "conform did not come back"
+    V, F, parent = found[0]
+    corners = V[F]
+    area = 0.5 * np.linalg.norm(np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]), axis=1)
+    assert area.sum() == pytest.approx(4.0, abs=1e-5)
+    assert (F != F[:, [1, 2, 0]]).all()  # no triangle uses a corner twice

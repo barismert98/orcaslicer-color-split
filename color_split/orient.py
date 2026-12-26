@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 
+import manifold3d
 import numpy as np
 
 from . import dowels
@@ -29,6 +30,9 @@ MIN_BED_SHARE = 0.02      # is nothing to stand on
 MAX_CANDIDATES = 12       # flat faces tried, largest first
 MAX_CONTACT_PROBES = 2000  # triangles tested against the base to find the contact face
 FACE_DECIMALS = 2         # normals equal to this many decimals belong to one flat face
+LAYER_MM = 0.2            # how finely a part is looked through for layers that start in mid-air
+MIN_FOOTING_SHARE = 0.05  # of the widest layer: a ball or a dome on its top would roll off the bed
+MIN_ISLAND_MM2 = 0.2      # smaller ones are roughness of the mesh, about one nozzle width across
 _DEGENERATE = 1e-12
 _SAME_DIRECTION = 1e-6
 
@@ -68,6 +72,30 @@ def lay_flat(V, F, base=None) -> np.ndarray:
     if best is None or np.allclose(best, DOWN, atol=_SAME_DIRECTION):
         return V
     return V @ _rotation_onto_down(best).T
+
+
+def needs_supports(V, F) -> bool:
+    """True when the part, standing as it is, cannot be printed on its own: its first layer is
+    next to nothing, or some layer starts in mid-air. OrcaSlicer refuses to slice the first kind.
+    """
+    V = np.asarray(V, dtype=np.float64)
+    standing = V - [0.0, 0.0, V[:, 2].min()]
+    solid = manifold3d.Manifold(manifold3d.Mesh(standing.astype(np.float32),
+                                                np.asarray(F, dtype=np.uint32)))
+    if solid.is_empty() or standing[:, 2].max() <= LAYER_MM:
+        return False  # nothing, or a single layer: it lies on the bed whole
+    first, *rest = (solid.slice(z)
+                    for z in np.arange(LAYER_MM / 2, standing[:, 2].max(), LAYER_MM))
+    widest = max((layer.area() for layer in rest), default=0.0)
+    if first.area() < max(MIN_BED_MM2, MIN_FOOTING_SHARE * widest):
+        return True
+    below = first
+    for layer in rest:
+        if any(region.area() >= MIN_ISLAND_MM2 and (region ^ below).is_empty()
+               for region in layer.decompose()):
+            return True
+        below = layer
+    return False
 
 
 def _flat_faces(normals, areas) -> tuple[np.ndarray, np.ndarray]:

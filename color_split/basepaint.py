@@ -58,22 +58,43 @@ def _lookup(surface: Surface, tris: np.ndarray, base_state: int):
     tree = cKDTree(pts)
 
     def at(points):
-        _, i = tree.query(points)
-        t = index[owner[i]]
-        off = np.abs(np.einsum("ij,ij->i", points - c[t, 0], surface.normals[t]))
-        return np.where(off <= _ON_SURFACE, state[t], 0)
+        # no point of the surface is farther than this from its nearest sample; without the bound
+        # the faces of a cut, deep inside the model, search the whole tree each
+        gap, i = tree.query(points, distance_upper_bound=_SAMPLING)
+        found = np.isfinite(gap)
+        out = np.zeros(len(points), dtype=np.int64)
+        t = index[owner[i[found]]]
+        off = np.abs(np.einsum("ij,ij->i", points[found] - c[t, 0], surface.normals[t]))
+        out[found] = np.where(off <= _ON_SURFACE, state[t], 0)
+        return out
     return at
 
 
-def _subdivided(tri: np.ndarray, at, depth: int) -> list[int]:
-    """Nibbles (in stream order) of ``tri`` painted as the surface under it."""
-    centre = tri.mean(axis=0)
-    probes = at(np.vstack([centre[None], 0.5 * (tri + centre)]))
-    longest = np.linalg.norm(tri - tri[[1, 2, 0]], axis=1).max()
-    if len(np.unique(probes)) == 1 or depth >= _MAX_DEPTH or longest < _MIN_EDGE:
-        return [int(ch, 16) for ch in reversed(leaf_code(int(probes[0])))]
-    children = paint._children(tri, 3, 0)
-    return [3] + [n for i in range(3, -1, -1) for n in _subdivided(children[i], at, depth + 1)]
+def _subdivided(tris: np.ndarray, at) -> list[list[int]]:
+    """Nibbles (in stream order) of each of ``tris`` painted as the surface under it.
+
+    Every depth is looked up at once: a border crosses thousands of triangles, and asking for
+    each on its own took most of a split's time."""
+    levels = []  # (state of each triangle, index of its first child at the next depth or -1)
+    for depth in range(_MAX_DEPTH + 1):
+        centre = tris.mean(axis=1, keepdims=True)
+        probes = at(np.concatenate([centre, 0.5 * (tris + centre)], axis=1).reshape(-1, 3))
+        probes = probes.reshape(-1, 4)
+        longest = np.linalg.norm(tris - tris[:, [1, 2, 0]], axis=2).max(axis=1)
+        split = (probes != probes[:, :1]).any(axis=1) & (longest >= _MIN_EDGE) & (depth < _MAX_DEPTH)
+        first_child = np.where(split, 4 * (np.cumsum(split) - 1), -1)
+        levels.append((probes[:, 0], first_child))
+        if not split.any():
+            break
+        tris = np.stack(paint._children(tris[split].transpose(1, 0, 2), 3, 0),
+                        axis=0).transpose(2, 0, 1, 3).reshape(-1, 3, 3)
+
+    def nibbles(depth: int, i: int) -> list[int]:
+        states, first_child = levels[depth]
+        if first_child[i] < 0:
+            return [int(ch, 16) for ch in reversed(leaf_code(int(states[i])))]
+        return [3] + [n for k in range(3, -1, -1) for n in nibbles(depth + 1, first_child[i] + k)]
+    return [nibbles(0, i) for i in range(len(levels[0][0]))]
 
 
 def transfer(V, F, src_V, src_F, src_codes, src_defaults, surface: Surface, base_state: int,
@@ -117,8 +138,8 @@ def transfer(V, F, src_V, src_F, src_codes, src_defaults, surface: Surface, base
     inner = 0.5 * (tris + centre[:, None])
     probes = at(np.vstack([centre, inner.reshape(-1, 3)]))
     probes = np.c_[probes[:len(rest)], probes[len(rest):].reshape(-1, 3)]
-    for k in np.flatnonzero((probes != probes[:, [0]]).any(axis=1) | (probes[:, 0] != 0)):
-        nibbles = _subdivided(tris[k], at, 0)
+    painted = np.flatnonzero((probes != probes[:, [0]]).any(axis=1) | (probes[:, 0] != 0))
+    for k, nibbles in zip(painted, _subdivided(tris[painted], at) if len(painted) else []):
         if nibbles != [0]:
             codes[rest[k]] = "".join(format(n, "X") for n in reversed(nibbles))
     return F, codes

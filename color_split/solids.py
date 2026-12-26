@@ -12,9 +12,11 @@ from dataclasses import dataclass, field
 
 import manifold3d
 import numpy as np
-from scipy.spatial import cKDTree
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 
-from . import basepaint, features, surface
+from . import basepaint, features, paintfix, surface
+from .nearest import Samples
 
 
 class NotManifoldError(ValueError):
@@ -43,6 +45,7 @@ class SplitResult:
 
 
 MIN_PIECE_VOLUME = 0.5  # mm^3; smaller pieces cannot be printed and are boolean debris
+CRUMB_DEBRIS_VOLUME = 1e-6  # mm³; below this a piece is left over from a boolean, not material
 
 
 def drop_crumbs(solid: manifold3d.Manifold, min_volume: float = MIN_PIECE_VOLUME):
@@ -56,10 +59,17 @@ def drop_crumbs(solid: manifold3d.Manifold, min_volume: float = MIN_PIECE_VOLUME
     if len(kept) == len(pieces):
         return solid, 0
     # zero-volume debris is not worth reporting; real small pieces are
-    real_dropped = sum(1 for piece in pieces if 1e-6 < piece.volume() < min_volume)
+    real_dropped = sum(1 for piece in pieces if CRUMB_DEBRIS_VOLUME < piece.volume() < min_volume)
     if not kept:
         return manifold3d.Manifold(), real_dropped
     return manifold3d.Manifold.batch_boolean(kept, manifold3d.OpType.Add), real_dropped
+
+
+def _leaves_paint_behind(films, piece: manifold3d.Manifold) -> bool:
+    """Whether a patch large enough to print as paint has nothing of its film in ``piece``:
+    what the film claimed was a crumb, so the patch has to stay painted where it is."""
+    return any(area >= paintfix.MIN_AREA and (film ^ piece).volume() < CRUMB_DEBRIS_VOLUME
+               for film, area in films)
 
 
 MAX_HOLE_EDGES = 64  # holes up to this many edges are filled before giving up on a mesh
@@ -120,13 +130,19 @@ def _shell_manifold(V, F, report: list | None) -> manifold3d.Manifold:
         if solid.status() != manifold3d.Error.NoError or solid.is_empty():
             raise NotManifoldError(f"mesh is not a closed manifold ({solid.status()})")
         if report is not None:
-            report.append(f"repaired the mesh (duplicate vertices or faces, {holes} small hole(s))")
+            report.append("repaired the model's mesh (duplicate faces or small holes)")
     return solid
 
 
 def _compact(V, F):
     used, inverse = np.unique(np.asarray(F).reshape(-1), return_inverse=True)
     return np.asarray(V)[used], inverse.reshape(-1, 3)
+
+
+def _encloses_nothing(V, F) -> bool:
+    """A closed shell squashed flat, such as a union in a modeling program leaves behind."""
+    solid = _as_manifold(V, F)
+    return solid.status() == manifold3d.Error.NoError and solid.is_empty()
 
 
 def object_manifold(V, F, report: list | None = None) -> manifold3d.Manifold:
@@ -138,17 +154,55 @@ def object_manifold(V, F, report: list | None = None) -> manifold3d.Manifold:
     shells = [F[label == l] for l in np.unique(label)]
     if len(shells) == 1:
         return _shell_manifold(V, F, report)
-    solids = [_shell_manifold(*_compact(V, f), report) for f in shells]
+    solids = [_shell_manifold(*shell, report)
+              for shell in (_compact(V, f) for f in shells) if not _encloses_nothing(*shell)]
+    if not solids:
+        raise NotManifoldError("mesh encloses no volume")
     return manifold3d.Manifold.batch_boolean(solids, manifold3d.OpType.Add)
 
 
-def _painted_share(piece: manifold3d.Manifold, painted: cKDTree) -> float:
-    """Share of a piece's surface that lies on the painted surface."""
+def _painted_share(piece: manifold3d.Manifold, painted: Samples, within: float = 0.05) -> float:
+    """Share of a piece's surface that lies on the painted surface, `within` mm of a sample."""
     V, F = to_mesh(piece)
     c = V[F]
     area = 0.5 * np.linalg.norm(np.cross(c[:, 1] - c[:, 0], c[:, 2] - c[:, 0]), axis=1)
-    d, _ = painted.query(c.mean(axis=1), distance_upper_bound=0.05)
+    d = painted.distances(c.mean(axis=1), up_to=within)
     return float(area[np.isfinite(d)].sum() / max(area.sum(), 1e-12))
+
+
+LOOSE_PAINTED_SHARE = 0.5  # of a loose piece's surface one color must cover to claim it
+LOOSE_SAMPLE_STEP = 0.1  # mm between the paint samples it is held against
+
+
+def _loose_pieces_to_their_color(obj, base, V, F, states, inlays) -> manifold3d.Manifold:
+    """A cut can leave a piece of the painted part behind that no longer hangs on anything: the
+    rim of a hollow cap, the tip of a blade of grass. Such a piece of the base joins the color
+    that covers most of it. Adds to `inlays` and returns the rest of the base."""
+    pieces, bodies = base.decompose(), obj.decompose()
+    if len(pieces) < 2 or not inlays:
+        return base
+    body_volumes = np.array([body.volume() for body in bodies])
+    loose = []
+    for body in bodies:
+        mine = range(len(pieces))
+        if len(bodies) > 1:
+            mine = [i for i in mine if (pieces[i] ^ body).volume() > 0.5 * pieces[i].volume()]
+        loose += sorted(mine, key=lambda i: pieces[i].volume())[:-1]  # the biggest is the base
+    if not loose:
+        return base
+    painted = {color: Samples(features.samples(V[F[states == color]], LOOSE_SAMPLE_STEP))
+               for color in inlays if (states == color).any()}
+    kept = dict(enumerate(pieces))
+    for i in loose:
+        if np.isclose(body_volumes, pieces[i].volume(), rtol=1e-6).any():
+            continue  # a body of its own that no cut touched
+        for color, surface_of in painted.items():
+            if _painted_share(pieces[i], surface_of, LOOSE_SAMPLE_STEP) > LOOSE_PAINTED_SHARE:
+                inlays[color] = inlays[color] + kept.pop(i)
+                break
+    if len(kept) == len(pieces):
+        return base
+    return manifold3d.Manifold.batch_boolean(list(kept.values()), manifold3d.OpType.Add)
 
 
 SPHERE_TOLERANCE = 0.1  # mm a painted point may lie off the fitted ball
@@ -275,7 +329,7 @@ def _split_at(base: manifold3d.Manifold, ball: Ball) -> tuple[manifold3d.Manifol
         for j in range(i + 1, len(pieces)):
             if pieces[i][0] == pieces[j][0] or not len(contacts[i]) or not len(contacts[j]):
                 continue
-            d, _ = cKDTree(contacts[j]).query(contacts[i], distance_upper_bound=JOINT_GAP + 1e-3)
+            d = Samples(contacts[j]).distances(contacts[i], up_to=JOINT_GAP + 1e-3)
             shared = contacts[i][np.isfinite(d)]
             if len(shared) and not (region_of(shared) & set(joint)):
                 parent[find(i)] = find(j)
@@ -307,14 +361,14 @@ def _split_at(base: manifold3d.Manifold, ball: Ball) -> tuple[manifold3d.Manifol
 CUT_SIDE_AREA = 0.5  # mm^2 of a part's surface that may lie off the model and off the cap
 
 
-def _cut_through_base(piece: manifold3d.Manifold, surface: cKDTree, cutter) -> float:
+def _cut_through_base(piece: manifold3d.Manifold, surface: Samples, cutter) -> float:
     """Area of the piece's surface that is neither the model's surface nor the cap: faces the
     cutter's sides made by slicing through base material still joined to the feature."""
     V, F = to_mesh(piece)
     c = V[F]
     area = 0.5 * np.linalg.norm(np.cross(c[:, 1] - c[:, 0], c[:, 2] - c[:, 0]), axis=1)
     centre = c.mean(axis=1)
-    on_model, _ = surface.query(centre, distance_upper_bound=0.06)
+    on_model = surface.distances(centre, up_to=0.06)
     on_cap = np.zeros(len(centre), dtype=bool)
     for on_surface in cutter.caps:
         on_cap |= on_surface(centre)
@@ -336,7 +390,7 @@ def _carried_paint(found, V, F, taken) -> None:
             pts = features.samples(V[F[tris]], 0.3)
             for part in mine:
                 PV, PF = to_mesh(part)
-                d, _ = cKDTree(features.samples(PV[PF], 0.1)).query(pts, distance_upper_bound=0.1)
+                d = Samples(features.samples(PV[PF], 0.1)).distances(pts, up_to=0.1)
                 if np.isfinite(d).mean() >= CARRIED_SHARE:
                     carried = True
                     break
@@ -350,9 +404,11 @@ def _carried_paint(found, V, F, taken) -> None:
 
 
 def split(obj: manifold3d.Manifold, leaves, states, base_state: int,
-          cancelled: Callable[[], bool] = lambda: False, split_joints: bool = False,
-          surface_mode: str = "paint", surface_thickness: float = 0.6) -> SplitResult:
-    """Cut every painted feature off ``obj``; paint on smooth surfaces stays on the base."""
+          split_joints: bool = False,
+          surface_mode: str = "paint", surface_thickness: float = 0.6,
+          progress: Callable[[int, int], None] = lambda done, total: None) -> SplitResult:
+    """Cut every painted feature off ``obj``; paint on smooth surfaces stays on the base.
+    ``progress(done, total)`` counts the cuts; what it raises stops the split."""
     V, F, parent = features.conform(leaves)
     S = np.asarray(states, dtype=np.int64)[parent]
     add = manifold3d.OpType.Add
@@ -392,11 +448,14 @@ def split(obj: manifold3d.Manifold, leaves, states, base_state: int,
         result.inlays[colour] = part
         result.bodies += len(parts)
     taken = []  # (color, part) cut off along edges
+    cuts, tried = sum(len(feature.cutters) for feature in found.features), 0
+    if surface_mode in ("raise", "inlay"):
+        cuts += len(found.surface_regions)
     for feature in found.features:
-        painted = cKDTree(features.samples(V[F[found.states == feature.colour]], 0.1))
+        painted = Samples(features.samples(V[F[found.states == feature.colour]], 0.1))
         for cutter in feature.cutters:
-            if cancelled():
-                raise Cancelled()
+            progress(tried, cuts)
+            tried += 1
             if str(cutter.where) in skip:
                 continue
 
@@ -416,7 +475,7 @@ def split(obj: manifold3d.Manifold, leaves, states, base_state: int,
                 lo, hi = np.asarray(box[:3]), np.asarray(box[3:])
                 tri_lo, tri_hi = V[F].min(axis=1), V[F].max(axis=1)
                 near = np.all((tri_hi >= lo - 0.1) & (tri_lo <= hi + 0.1), axis=1)
-                surface = cKDTree(features.samples(V[F[near]], 0.05))
+                surface = Samples(features.samples(V[F[near]], 0.05))
                 return kept, back, sum(_cut_through_base(p, surface, cutter) for p in kept)
             kept, back, sliced = attempt(cutter)
             crumbs = 0
@@ -433,7 +492,7 @@ def split(obj: manifold3d.Manifold, leaves, states, base_state: int,
                 # the cut would slice through base geometry joined to the feature (a bridge
                 # resting on it, a wall right beside it): leave the feature on the base
                 found.notes.append(f"color {feature.colour} at {cutter.where}: the cut would "
-                                   f"slice {sliced:.1f} mm^2 through base geometry")
+                                   "go through the base beside it")
                 found.unsafe[feature.colour] = found.unsafe.get(feature.colour, 0) + 1
                 found.failed.append(cutter.where)
                 continue
@@ -451,19 +510,21 @@ def split(obj: manifold3d.Manifold, leaves, states, base_state: int,
                 for colour, mask in sorted(cutter.mix.items(), key=lambda kv: found.areas[kv[1]].sum()):
                     if colour == feature.colour:
                         continue
-                    claim = features.colour_film(V, F, found.normals, found.areas, mask)
-                    if claim is None:
-                        found.notes.append(f"color {colour} at {cutter.where}: could not be "
-                                           f"separated from color {feature.colour}")
-                        continue
-                    piece, _ = drop_crumbs(shares[feature.colour] ^ claim)
-                    if piece.is_empty():
-                        # too thin to be a part (a pupil on a head): it stays as paint on the
-                        # part around it, which keeps its volume
+                    films, open_patches = features.colour_films(V, F, found.normals, found.areas, mask)
+                    piece = manifold3d.Manifold()
+                    if films:
+                        claimed = manifold3d.Manifold.batch_boolean([film for film, _ in films], add)
+                        piece, _ = drop_crumbs(shares[feature.colour] ^ claimed)
+                    left_behind = _leaves_paint_behind(films, piece)
+                    if open_patches or left_behind or piece.is_empty():
+                        # it stays as paint on the part around it, which keeps its volume
                         result.part_paint.setdefault(feature.colour, set()).add(colour)
-                        found.notes.append(f"color {colour} at {cutter.where}: too thin to be "
-                                           f"a part; it stays painted on the color "
-                                           f"{feature.colour} part")
+                        why = ("could not be cut out all the way" if open_patches
+                               else "too thin to be a part of its own" if piece.is_empty()
+                               else "a detail of it is too thin to be cut out")
+                        found.notes.append(f"color {colour} at {cutter.where}: {why}; it stays "
+                                           f"painted on the color {feature.colour} part")
+                    if piece.is_empty():
                         continue
                     shares[feature.colour] = shares[feature.colour] - piece
                     shares[colour] = piece
@@ -505,10 +566,10 @@ def split(obj: manifold3d.Manifold, leaves, states, base_state: int,
     if surface_mode in ("raise", "inlay"):
         handled = {str(b.where) for b in balls}
         for colour, tris, where in found.surface_regions:
+            progress(tried, cuts)
+            tried += 1
             if str(where) in handled:
                 continue
-            if cancelled():
-                raise Cancelled()
             recess = found.recesses.get(str(where))
             if recess is not None:
                 # paint lining a recess (engraved text): fill it flush, whatever the thickness
@@ -550,8 +611,9 @@ def split(obj: manifold3d.Manifold, leaves, states, base_state: int,
         if returned:
             base = manifold3d.Manifold.batch_boolean([base, *returned], add)
             result.returned = sum(1 for p in returned if p.volume() >= MIN_PIECE_VOLUME)
-        result.base, dropped = drop_crumbs(base)
+        base, dropped = drop_crumbs(base)
         result.crumbs += dropped
+        result.base = _loose_pieces_to_their_color(obj, base, V, F, found.states, result.inlays)
     if len(F):
         result.painted = basepaint.Surface(V, F, left_paint, found.normals)
     return result
@@ -633,16 +695,10 @@ def edge_components(F) -> np.ndarray:
     order = np.argsort(edge_id, kind="stable")
     same = edge_id[order][1:] == edge_id[order][:-1]
     a, b = tri_of[order][:-1][same], tri_of[order][1:][same]
-    label = np.arange(len(F))
-    while len(a):
-        low = np.minimum(label[a], label[b])
-        before = label.copy()
-        np.minimum.at(label, a, low)
-        np.minimum.at(label, b, low)
-        label = label[label]
-        if np.array_equal(before, label):
-            break
-    return label
+    touching = coo_matrix((np.ones(len(a), dtype=np.int8), (a, b)), shape=(len(F), len(F)))
+    _, part = connected_components(touching, directed=False)
+    _, lowest, part = np.unique(part, return_index=True, return_inverse=True)
+    return lowest[part.reshape(-1)]  # a part is named by its lowest triangle
 
 
 def clean_mesh(V, F, min_volume: float = MIN_PIECE_VOLUME) -> tuple[np.ndarray, np.ndarray]:
