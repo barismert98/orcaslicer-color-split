@@ -92,6 +92,8 @@ details[open]>summary::before{transform:rotate(45deg)}
 .set input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent)}
 .set:has(:disabled){opacity:.5}
 .set small{display:block;font-size:12px;color:var(--muted)}
+.fit{margin-top:8px}
+.fit .fault,.fit .note{margin:8px 0 0}
 .bar{height:6px;border-radius:3px;background:var(--track);overflow:hidden;margin:8px 0}
 .bar i{display:block;height:100%;background:var(--accent)}
 .busy{display:flex;align-items:center;gap:12px}
@@ -159,6 +161,11 @@ td small{display:block;font-size:12px;color:var(--muted)}
           <p class="quiet" id="modetext"></p>
           <label class="set"><span>Thickness of raised or inlaid color, mm</span><input id="thick" type="number" min="0.2" max="5" step="0.1" value="0.6"></label>
           <label class="set"><span>Dowels</span><select id="dowels"><option value="off">None</option><option value="snug">Snug</option><option value="normal" selected>Normal</option><option value="loose">Loose</option></select></label>
+          <div class="fit">
+            <button class="btn" type="button" id="fit-test">Print a fit test</button>
+            <p class="quiet">Use the filament and settings you plan to print with. Try each socket (S = Snug 0.10 mm, N = Normal 0.15 mm, L = Loose 0.25 mm) and choose the fit you like. If you change the fit, click Split again.</p>
+            <p class="path" id="fit-note" role="status" hidden></p>
+          </div>
           <label class="set"><span>Lay color parts flat<small>Turn each part onto its best side for printing</small></span><input id="flat" type="checkbox" checked></label>
           <label class="set"><span>Take out buried parts whole<small>For ball joints and pins modeled inside the body</small></span><input id="joints" type="checkbox"></label>
         </details>
@@ -185,7 +192,8 @@ const PLATE_CHANGES_FILAMENT = "Some paint stays on this plate, so it changes fi
 
 const S = {busy: false, seq: 0, key: null, ledger: null, known: [], overtaken: null, reading: false, scanError: "", result: null, progress: null,
   error: "", lastScan: 0, wantScan: false, force: false, none: false, advice: null, applying: false, adviceError: "",
-  all: [], shown: null, incoming: null, sceneError: "", picked: null, ready: null, landing: false, landed: null, madeWith: "", allNotes: false};
+  all: [], shown: null, incoming: null, sceneError: "", picked: null, ready: null, landing: false, landed: null, madeWith: "", allNotes: false,
+  fitWriting: false, fitNote: "", fitError: ""};
 
 const $ = id => document.getElementById(id);
 const post = m => window.orca.postMessage(m);
@@ -334,6 +342,11 @@ function land(way) {
   post({type: "land", way});
   render();
 }
+function writeFitTest() {
+  Object.assign(S, {fitWriting: true, fitNote: "Writing the fit test…", fitError: ""});
+  render();
+  post({type: "fit_test"});
+}
 function lookAgain() { for (const ms of LOOK_AGAIN_MS) setTimeout(() => post({type: "refresh"}), ms); }
 
 function takeObjects(m) {
@@ -372,6 +385,8 @@ const HANDLERS = {
   },
   ready_to_land(m) { if (m.seq === S.seq) S.ready = m; },
   landed(m) { S.landing = false; S.landed = m; if (m.sent) lookAgain(); },
+  fit_test_saved(m) { Object.assign(S, {fitWriting: false, fitNote: fitSavedText(m), fitError: ""}); },
+  fit_test_error(m) { Object.assign(S, {fitWriting: false, fitNote: "", fitError: m.message}); },
   error(m) { stopped(m.message); },
   advice(m) { S.advice = m; },
   applied() { S.applying = false; post({type: "advice"}); },
@@ -529,7 +544,8 @@ function drawLanding() {
   own.append(open);
   here.append(add);
   if (!landed) {
-    own.append(ask("Open as project", `. You get ${plural(r.plates.length, "plate")}, one filament on each, with your printer settings. OrcaSlicer offers to save this project first.`));
+    const plates = S.error ? "" : ` ${platesText(r.plates, S.ready)}`;
+    own.append(ask("Open as project", `.${plates} Your printer settings come along. OrcaSlicer offers to save this project first.`));
     here.append(ask("Import geometry only", ". The parts come in next to your model, all on one plate."));
   }
   ways.append(...(onlyPlate ? [here] : [own, here]));
@@ -550,7 +566,16 @@ function landingNote() {
   if (!m) return noteOf([beforeLanding(S.result, S.all)]);
   if (!m.sent) return noteOf([m.message, m.hint].flat().filter(Boolean));
   const state = whatLanded(S.result, S.all);
-  if (state === "alone") return noteOf(["The parts are on their own now. Slice each plate and print it with its filament."]);
+  if (state === "alone") {
+    // Only the project has a plate per filament: "Add to this plate" puts every part on one.
+    if (m.way === "plate")
+      return noteOf(["The parts are on their own now. Slice this plate and check the filament changes before printing."]);
+    const mixed = S.result.plates.some(plate => plate.swaps);
+    const lines = ["The parts are on their own now." + (mixed ? "" : " Slice each plate and print it with its filament.")];
+    if (mixed && !S.error)
+      lines.push(platesText(S.result.plates, S.ready));
+    return noteOf(lines);
+  }
   if (state === "beside") return noteOf(m.way === "project"
     ? [`The parts came in beside ${S.result.name}, on one plate. To get one plate per filament, press “Open as a project” again and choose “Open as project”.`]
     : [`The parts are on the plate. Delete ${S.result.name} before you slice, or it prints too.`]);
@@ -589,6 +614,16 @@ function drawTogether() {
   links.append(Object.assign(button("Open the folder with the STL files", "plain", () => post({type: "open_folder"})), {title: r.folder}));
   box.append(links);
   return box;
+}
+/* Which plates of the project change filament, counted from 1 like OrcaSlicer's plate list.
+   Until the split is ready to land, nothing is promised. */
+function platesText(plates, ready) {
+  if (!ready || !plates.length) return "Checking which plates need filament changes...";
+  const total = plates.length, mixed = plates.flatMap((plate, i) => plate.swaps ? [i + 1] : []);
+  if (!mixed.length) return total === 1 ? "1 plate. It prints with one spool." : `${total} plates. Each prints with one spool.`;
+  if (mixed.length === 1) return `1 of ${total} plates needs filament changes. Check plate ${mixed[0]} before printing.`;
+  const list = `${mixed.slice(0, -1).join(", ")} and ${mixed[mixed.length - 1]}`;
+  return `${mixed.length} of ${total} plates need filament changes. Check plates ${list} before printing.`;
 }
 /* Whether anything about to be sliced changes filament mid-print: only then is a tower worth it. */
 function changesFilament(r, landed) {
@@ -675,6 +710,18 @@ function drawSettings() {
   $("sumtxt").textContent = words.join(", ");
   for (const input of $("settings").querySelectorAll("input,select")) if (input.id !== "thick") input.disabled = S.busy;
   $("obj").disabled = $("refresh").disabled = S.busy;
+  drawFitTest();
+}
+/* The file is not put on the plate, where it could land inside the open model, so the way there is said. */
+function fitSavedText(m) {
+  return `Saved ${m.file} in ${m.folder}. To print it, start a new project and import it: File → Import → Import 3MF/STL… (Ctrl+I).`;
+}
+function drawFitTest() {
+  const note = $("fit-note");
+  $("fit-test").disabled = S.fitWriting;
+  note.textContent = S.fitError || S.fitNote;
+  note.className = `path ${S.fitError ? "fault" : "note"}`;
+  note.hidden = !note.textContent;
 }
 // OrcaSlicer hands over its theme's colors but not whether it is a dark one. Dark text means a light
 // theme; the browser then draws the scrollbar and the slider's track to match.
@@ -692,6 +739,7 @@ $("refresh").onclick = () => { S.force = true; post({type: "refresh"}); };
 $("obj").onchange = () => { forget(); scan(); render(); };
 $("apart").oninput = () => viewer.setApart($("apart").value / 100);
 $("home").onclick = () => viewer.home();
+$("fit-test").onclick = writeFitTest;
 window.addEventListener("focus", () => { if (!S.busy) { S.wantScan = true; post({type: "refresh"}); } });
 render();
 post({type: "refresh"});

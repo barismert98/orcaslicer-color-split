@@ -3,8 +3,14 @@
 # Color Split
 
 An OrcaSlicer 2.5 plugin that turns a color-painted model into separate printable parts, one
-per color. You can print each color on its own and join the parts with printed dowels,
-with no multi-material unit and no purge waste.
+per color. You can print each color on its own and join the parts with printed dowels, with no
+multi-material unit. With one plate per filament, a plate has no purge waste if none of its
+parts keep any paint.
+
+**Already subscribed?** Sign in to OrcaSlicer 2.5.0 or later with the account you used on Orca
+Cloud and activate Color Split on the Plugins tab. You do not need to download a wheel. New here?
+Press **Subscribe** on the Color Split page on Orca Cloud, or
+[install from a wheel](#install-from-a-wheel).
 
 ![A split cactus pulled apart in the Color Split tab, with numbered parts and what each color became](docs/images/step2-split.png)
 
@@ -24,13 +30,22 @@ which paint stays on the surface. Turn the model, slide it together, and change 
 if you want something else. Then pick one of two ways on:
 
 - **Open as a project** opens a new project with one plate per filament, each holding only that
-  filament's parts. Slice a plate, print it, change the spool, go on to the next. No plate
-  changes filament, so nothing is purged. OrcaSlicer asks about unsaved changes in the open
-  project first.
+  filament's parts. Slice a plate, print it, change the spool, go on to the next. A plate whose
+  parts keep no paint prints with one spool, so nothing is purged. Where paint stays on a part,
+  its plate still changes filament, and the tab names that plate. For flat details, **Raise** or
+  **Inlay** can turn the paint into parts of its own. OrcaSlicer asks about unsaved changes in
+  the open project first.
 - **Add to this plate** puts the parts beside what already stands on the plate, for a printer
   that changes filament by itself. If OrcaSlicer asks how to load them, choose **Import
   geometry only**. The original stays where it is: delete it or leave it out of the print.
   When there is no room beside it, nothing is added and the tab says so.
+
+**Didn't open automatically?** The tab names the file. Press **Open the folder with the STL
+files** to find it, and open it the way you chose:
+- **Open as a project:** File → Open Project, and choose `<object>_plates.3mf` to keep the
+  plates separate.
+- **Add to this plate:** File → Import → Import 3MF/STL… (Ctrl+I), choose `<object>_parts.3mf`,
+  then **Import geometry only**.
 
 **Open assembly guide** opens a page in the browser with the same numbered parts, the plate each
 one is printed on, and the order to put them together. It is one file that works offline.
@@ -79,8 +94,16 @@ are glued on. The dowels print lying down, which makes them strong along their l
 hole's mouth is a little wider so the first layers on the bed do not keep the dowel out.
 **Snug**, **Normal** and **Loose** set the play between dowel and hole (0.10, 0.15 and
 0.25 mm on the radius); **Off** leaves the parts without holes. Which play fits depends on
-your printer and filament, so start with Normal. The values have not been tuned on real
-prints yet.
+your printer and filament, so start with Normal. Not tuned on real prints yet.
+
+**Print a fit test** (beta), under the dowel setting, helps you choose. It needs no split. It
+writes `color-split-dowel-fit-test.3mf` and opens its folder; nothing is added to your plate.
+Import the file into a new project and print it with the filament and settings you plan to use.
+It holds two bars, one with its sockets on top and one with them on the bed, and six dowels. Try
+a dowel in each socket: **S** = Snug 0.10 mm, **N** = Normal 0.15 mm, **L** = Loose 0.25 mm
+(one, two and three notches in the side say the same). Pick the fit you like under **Dowels**,
+and if you already split the model, press **Split again**. The fit test is new in 1.6.0 and
+has not been checked on real prints yet, so treat its result as a guide.
 
 ### Lay color parts flat (option, on)
 Each color part is turned to print lying on the bed, on the face that met the base where that
@@ -91,10 +114,11 @@ gets it switched on for itself; the other parts keep your process preset.
 ### Print settings to change
 When the parts are on one plate in two or more filaments, the tab lists print settings to
 change. For now that is the prime tower: when the active process preset has it off, **Apply**
-asks first and then turns it on. The preset is changed, not saved. One plate per filament needs
-no tower, so nothing is suggested there.
+asks first and then turns it on. The preset is changed, not saved. With one plate per filament
+and no paint left on the parts, no tower is needed, so nothing is suggested. A plate with paint
+left on a part still changes filament, so the tower is suggested there too.
 
-## Install
+## Install from a wheel
 1. Download the `.whl` file from the [latest release](../../releases/latest) (or build it, see
    below).
 2. In OrcaSlicer 2.5: Plugins → install from file, and pick the wheel. OrcaSlicer installs
@@ -114,10 +138,11 @@ the tab opens it.
 - `<object>_plates.3mf`: the project with one plate per filament.
 - `<object>_parts.3mf`: the parts placed clear of what stood on the plate.
 - `<object>_assembly.html`: the assembly guide.
+- `color-split-dowel-fit-test.3mf`: the dowel fit test, one folder up from the parts.
 
 The parts are handed over with the message OrcaSlicer itself uses to pass a file to a running
-OrcaSlicer (Windows). If that is not available, the tab tells you to import the file with
-File → Import (Ctrl+I); its path is on the clipboard.
+OrcaSlicer (Windows). If that is not available, the tab says how to open the file by hand and
+whether its path was copied to the clipboard.
 
 ## Command line (no OrcaSlicer needed)
 ```
@@ -157,3 +182,11 @@ Color Split is free software: you can redistribute it and/or modify it under the
 GNU General Public License as published by the Free Software Foundation, either version 3 of
 the License, or (at your option) any later version. It is distributed in the hope that it will
 be useful, but WITHOUT ANY WARRANTY; see [LICENSE](LICENSE) for details.
+
+## More from Kobalt
+Other OrcaSlicer plugins from the same maker:
+- **Articulator** (experimental)
+- **QR Studio**
+
+Also in the catalog: Lithophane Studio, Shadow Lamp, Box Shadow Lamp, Flow Line Art, Dot Art,
+Song Keychain, Pen Plotter and Motor Music.

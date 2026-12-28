@@ -24,7 +24,7 @@ from pathlib import Path
 
 import orca
 
-from . import guide, landing, layout, messages, pipeline, plate, settings_advice, view
+from . import fit_test, guide, landing, layout, messages, pipeline, plate, settings_advice, view
 from .pipeline import _safe
 from .solids import NotManifoldError
 from .threemf import ThreeMFError
@@ -46,6 +46,8 @@ LAND_AS_PROJECT, LAND_ON_PLATE = "project", "plate"
 LANDING_FILES = {LAND_AS_PROJECT: "plates", LAND_ON_PLATE: "parts"}
 NO_ROOM = ("There is no room beside what stands on the plate, so nothing was sent. Make room and press "
            "“Add to this plate” again, or press “Open as a project”: it gives the parts plates of their own.")
+PATH_COPIED = "Path copied."
+PATH_NOT_COPIED = "Couldn't copy the path. Open the folder to find your file."
 
 
 def _start_thread(fn) -> None:
@@ -229,8 +231,17 @@ def _user_canceled(error: Exception) -> bool:
     return isinstance(error, RuntimeError) and USER_CANCELED_MARK in str(error)
 
 
-def _import_hint(project: Path) -> list[str]:
+def _import_hint(project: Path, way: str | None = None) -> list[str]:
+    """How to open ``project`` by hand, keeping the ``way`` the user picked in the tab; without
+    one, how the dialog's file is imported. Puts the path on the clipboard."""
     copied = _copy_to_clipboard(str(project))
+    if way is not None:
+        steps = {LAND_AS_PROJECT: f"File → Open Project and choose {project.name} "
+                                  "to keep the plates separate.",
+                 LAND_ON_PLATE: "File → Import → Import 3MF/STL… (Ctrl+I), choose "
+                                f"{project.name}, then Import geometry only."}
+        return [f"OrcaSlicer did not open the file. Open it yourself: {steps[way]}",
+                PATH_COPIED if copied else PATH_NOT_COPIED]
     return ["To add the parts to the plate: File → Import → Import 3MF/STL… (Ctrl+I) and choose "
             f"{project.name}" + (" — its path is on the clipboard, paste it into the file name "
                                  "box." if copied else "."),
@@ -438,6 +449,22 @@ if _pages is not None:
                                                 data.get("seq")))
             elif kind == "land" and self._made and not self._busy:
                 self._start_landing(data.get("way"))
+            elif kind == "fit_test":
+                self._save_fit_test()
+
+        def _save_fit_test(self) -> None:
+            """Write the dowel test print and show its folder. It is not sent to OrcaSlicer: there
+            it could land inside the model that is open. It needs no split and leaves the last
+            one as it is."""
+            try:
+                file = landing.unused(self._storage() / "out" / fit_test.FILE_NAME)
+                fit_test.write(file, _host_options()["orca_version"])
+            except Exception as exc:  # noqa: BLE001 - reported on the page
+                log.exception("fit test failed")
+                self._post({"type": "fit_test_error", "message": f"Could not write the fit test: {exc}"})
+                return
+            self._open(file.parent)
+            self._post({"type": "fit_test_saved", "file": file.name, "folder": str(file.parent)})
 
         def _open(self, path: Path) -> None:
             try:
@@ -655,7 +682,7 @@ if _pages is not None:
             log.info("land %s: %s -> %s (%s)", way, file, sent, plate.last_note)
             self._post({"type": "landed", "way": way, "sent": bool(sent), "file": file.name,
                         "message": "",
-                        "hint": [] if sent else [line for line in _import_hint(file) if line]})
+                        "hint": [] if sent else _import_hint(file, way)})
 
 
 @orca.plugin

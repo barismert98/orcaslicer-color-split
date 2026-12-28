@@ -196,6 +196,136 @@ def test_page_falls_back_to_import_hint(env, monkeypatch):
     assert landed["sent"] is False and "Ctrl+I" in json.dumps(landed)
 
 
+def refuse_landing(state, monkeypatch, way, before_landing=lambda: None):
+    """Split, then land while OrcaSlicer does not take the file; returns what the page is told."""
+    record_landings(monkeypatch, taken=False)
+    page = open_page(state)
+    page.on_message(json.dumps({"type": "split", "index": 1}))
+    before_landing()
+    page.on_message(json.dumps({"type": "land", "way": way}))
+    return last(state, "landed")
+
+
+OPEN_BY_HAND = {"project": ("File → Open Project", "cube_plates.3mf", "to keep the plates separate"),
+                "plate": ("File → Import → Import 3MF/STL… (Ctrl+I)", "cube_parts.3mf",
+                          "Import geometry only")}
+
+
+@pytest.mark.parametrize("copied", [True, False])
+@pytest.mark.parametrize("way", ["project", "plate"])
+def test_the_hint_keeps_the_chosen_way(env, monkeypatch, way, copied):
+    import color_split.plugin as plugin
+    state, _, _ = env
+    offered = []
+    monkeypatch.setattr(plugin, "_copy_to_clipboard", lambda text: offered.append(text) or copied)
+    landed = refuse_landing(state, monkeypatch, way)
+    hint = " ".join(landed["hint"])
+    assert landed["sent"] is False
+    for needed in OPEN_BY_HAND[way]:
+        assert needed in hint
+    other_way = "plate" if way == "project" else "project"
+    assert OPEN_BY_HAND[other_way][0] not in hint
+    assert [text.endswith(OPEN_BY_HAND[way][1]) for text in offered] == [True]
+    assert ("Path copied." in hint) is copied
+    assert ("Couldn't copy the path. Open the folder to find your file." in hint) is not copied
+
+
+def test_the_hint_names_the_file_really_written(env, monkeypatch):
+    """A file from an earlier landing is kept, so the new one gets a number."""
+    state, _, tmp = env
+    earlier = tmp / "storage" / "out" / "cube" / "cube_plates.3mf"
+    landed = refuse_landing(state, monkeypatch, "project", lambda: earlier.write_bytes(b"kept"))
+    assert landed["file"] == "cube_plates_2.3mf"
+    assert "cube_plates_2.3mf" in " ".join(landed["hint"])
+    assert state.clipboard == [str(earlier.with_name("cube_plates_2.3mf"))]
+
+
+def test_no_hint_when_the_file_could_not_be_written(env, monkeypatch):
+    import color_split.plugin as plugin
+    state, _, _ = env
+
+    def disk_full(*args):
+        raise OSError("disk full")
+    monkeypatch.setattr(plugin.landing, "as_project", disk_full)
+    landed = refuse_landing(state, monkeypatch, "project")
+    assert landed["sent"] is False and "disk full" in landed["message"]
+    assert not landed.get("hint") and state.clipboard == []
+
+
+def test_no_hint_when_the_plate_has_no_room(env, monkeypatch):
+    import color_split.plugin as plugin
+    from color_split.layout import Rect
+    state, _, _ = env
+    monkeypatch.setattr(plugin, "_standing", lambda: [Rect(0, 0, 400, 400)])
+    landed = refuse_landing(state, monkeypatch, "plate")
+    assert landed["sent"] is False and "no room" in landed["message"]
+    assert not landed.get("hint") and state.clipboard == []
+
+
+def test_the_hint_without_a_way_is_the_dialogs(env, tmp_path):
+    import color_split.plugin as plugin
+    state, _, _ = env
+    project = tmp_path / "cube_split.3mf"
+    hint = " ".join(plugin._import_hint(project))
+    assert "To add the parts to the plate: File → Import" in hint and "cube_split.3mf" in hint
+    assert "its path is on the clipboard" in hint and state.clipboard == [str(project)]
+
+
+def ask_fit_test(state, page):
+    page.on_message(json.dumps({"type": "fit_test"}))
+    return state.page_posts[-1]
+
+
+def test_the_fit_test_needs_no_split_and_stays_off_the_plate(env, monkeypatch):
+    state, _, tmp = env
+    added = record_landings(monkeypatch)
+    page = open_page(state)
+    out = tmp / "storage" / "out"
+    assert ask_fit_test(state, page) == {"type": "fit_test_saved", "folder": str(out),
+                                         "file": "color-split-dowel-fit-test.3mf"}
+    assert (out / "color-split-dowel-fit-test.3mf").is_file()
+    assert state.startfiles == [str(out)]
+    assert added == [] and state.exports == []
+
+
+def test_a_second_fit_test_keeps_the_first_file(env):
+    state, _, tmp = env
+    page = open_page(state)
+    ask_fit_test(state, page)
+    assert ask_fit_test(state, page)["file"] == "color-split-dowel-fit-test_2.3mf"
+    assert len(list((tmp / "storage" / "out").glob("*.3mf"))) == 2
+
+
+def test_the_fit_test_leaves_the_split_ready_to_land(env, monkeypatch):
+    state, _, _ = env
+    added = record_landings(monkeypatch)
+    page = open_page(state)
+    page.on_message(json.dumps({"type": "split", "index": 1}))
+    made = page._made
+    ask_fit_test(state, page)
+    assert page._made is made and page._busy is False
+    page.on_message(json.dumps({"type": "land", "way": "project"}))
+    assert [path.name for path in added] == ["cube_plates.3mf"]
+
+
+def test_a_fit_test_that_cannot_be_written_is_reported(env, monkeypatch):
+    import color_split.plugin as plugin
+    state, _, _ = env
+
+    def disk_full(*args):
+        raise OSError("disk full")
+    monkeypatch.setattr(plugin.fit_test, "write", disk_full)
+    reply = ask_fit_test(state, open_page(state))
+    assert reply["type"] == "fit_test_error" and "disk full" in reply["message"]
+    assert state.startfiles == []
+
+
+def test_the_fit_test_is_saved_even_if_its_folder_does_not_open(env):
+    state, _, _ = env
+    state.deny_startfile = True
+    assert ask_fit_test(state, open_page(state))["type"] == "fit_test_saved"
+
+
 def test_page_reports_bad_input_and_cancel(env):
     state, _, _ = env
     page = open_page(state)
@@ -221,7 +351,7 @@ def test_page_shows_only_measured_motion_and_handles_every_reply():
     html = (Path(__file__).resolve().parents[1] / "color_split" / "ui" / "page.html").read_text("utf-8")
     assert "@keyframes" not in html and "transition:" not in html and "animation" not in html
     for reply in ("objects", "colors", "scan_error", "scene", "scene_chunk", "scene_error", "progress",
-                  "done", "ready_to_land", "landed", "error"):
+                  "done", "ready_to_land", "landed", "fit_test_saved", "fit_test_error", "error"):
         assert re.search(PAGE_HANDLER.format(reply), html), reply
 
 

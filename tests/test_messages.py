@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from color_split import guide, messages, notes, view
+from color_split.layout import Plate, Rect
 from color_split.pieces import BASE, COLOUR, DOWEL, Piece
 from color_split.project3mf import Part
 
@@ -29,6 +30,16 @@ def test_a_piece_row_says_what_prints_and_what_holds_it():
     assert row["size"] == [10.0, 20.0, 5.0]
     assert row["dowels"] == [6.0]
     assert row["supports"] and not row["painted"]
+
+
+def test_a_plate_row_says_its_name_its_pieces_and_whether_it_changes_filament():
+    spot = Rect(0, 0, 10, 20)
+    parts = [piece(BASE, 0, 1), piece(COLOUR, 1, 2), piece(COLOUR, 2, 2), piece(COLOUR, 3, 2)]
+    plates = [Plate(1, [(0, spot)]), Plate(2, [(1, spot), (3, spot)]), Plate(2, [(2, spot)], swaps=True)]
+    rows = messages.plate_rows(parts, plates, FILAMENTS)
+    assert [row["name"] for row in rows] == ["Filament 1", "Filament 2 (1 of 2)", "Filament 2 (2 of 2)"]
+    assert [row["swaps"] for row in rows] == [False, False, True]
+    assert [row["pieces"] for row in rows] == [[0], [1, 3], [2]]
 
 
 def test_a_filament_the_project_does_not_have_is_shown_without_a_name():

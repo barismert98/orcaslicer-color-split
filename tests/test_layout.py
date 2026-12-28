@@ -69,6 +69,12 @@ def test_painted_part_leaves_the_tower_its_room():
     assert not any(spot.overlaps(X1C.tower) for _, spot in plates[0].spots)
 
 
+def test_only_the_plate_that_carries_the_paint_swaps():
+    plates = layout.by_filament([(150, 150), (150, 150)], [2, 2], X1C, painted={1})
+    assert [p.filament for p in plates] == [2, 2]
+    assert {i: p.swaps for p in plates for i, _ in p.spots} == {0: False, 1: True}
+
+
 def test_around_keeps_clear_of_the_model_and_stays_centered():
     standing = [Rect(100, 100, 156, 156)]
     sizes = [(56, 56), (30, 20), (18, 18), (6, 6)]

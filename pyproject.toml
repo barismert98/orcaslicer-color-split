@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "Color-Split"
-version = "1.5.0"
+version = "1.6.0"
 description = "Color Split: turn a color-painted OrcaSlicer model into separate printable parts, one per color"
 readme = "docs/PLUGIN.md"
 license = "GPL-3.0-or-later"

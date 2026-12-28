@@ -122,6 +122,122 @@ def test_a_purge_tower_is_suggested_only_where_the_filament_changes(landed, swap
     assert call(("changesFilament",), f"changesFilament({result}, {json.dumps(landed)})") is wanted
 
 
+PENDING = "Checking which plates need filament changes..."
+
+
+def plate_list(*swaps: bool, filaments=None) -> list[dict]:
+    filaments = filaments or range(1, len(swaps) + 1)
+    return [{"filament": filament, "swaps": swap} for filament, swap in zip(filaments, swaps, strict=True)]
+
+
+@pytest.mark.parametrize("plates, said", [
+    (plate_list(False, False, False), "3 plates. Each prints with one spool."),
+    (plate_list(False), "1 plate. It prints with one spool."),
+    (plate_list(False, True, False),
+     "1 of 3 plates needs filament changes. Check plate 2 before printing."),
+    (plate_list(True, False, True),
+     "2 of 3 plates need filament changes. Check plates 1 and 3 before printing."),
+    # Two plates of filament 2, paint left on one: the plate is named, not the filament.
+    (plate_list(False, False, True, filaments=[1, 2, 2]),
+     "1 of 3 plates needs filament changes. Check plate 3 before printing."),
+    (plate_list(True, True, True),
+     "3 of 3 plates need filament changes. Check plates 1, 2 and 3 before printing."),
+])
+def test_the_page_says_which_plates_change_filament(plates, said):
+    assert call(("platesText",), f"platesText({json.dumps(plates)}, {{}})") == said
+
+
+@pytest.mark.parametrize("plates, ready", [
+    (plate_list(False, True), None),  # the split is shown, its files are still being written
+    ([], {}),
+])
+def test_plates_are_not_judged_before_they_are_known(plates, ready):
+    assert call(("platesText",), f"platesText({json.dumps(plates)}, {json.dumps(ready)})") == PENDING
+
+
+def test_the_page_never_promises_one_filament_on_each_plate():
+    assert "one filament on each" not in PAGE.read_text("utf-8")
+
+
+def landing_note(way: str, *swaps: bool, error: str = "") -> str:
+    """What the page says once the parts are alone on the plates."""
+    state = {"landing": False, "landed": {"sent": True, "way": way}, "error": error, "ready": {},
+             "result": {**BOAT, "plates": plate_list(*swaps)}, "all": BOAT_ON_PLATES}
+    stubs = f"const S = {json.dumps(state)}; const noteOf = lines => lines.join(' ');\n"
+    functions = "\n".join(page_function(name) for name in
+                          ("fromResult", "whatLanded", "platesText", "landingNote"))
+    return run_node(f"{stubs}{functions}\nprocess.stdout.write(landingNote());")
+
+
+def test_the_warning_about_filament_changes_stays_after_landing():
+    assert "Check plate 2 before printing." in landing_note("project", False, True)
+    assert "spool" not in landing_note("project", False, False)
+    assert "Check plate" not in landing_note("plate", False, True)  # all parts share one plate there
+    assert "Check plate" not in landing_note("project", False, True, error="Split failed")
+
+
+@pytest.mark.parametrize("way, swaps, error, told", [
+    ("project", (False, False), "", True),
+    ("project", (False, True), "", False),
+    ("project", (False, True), "Split failed", False),
+    ("plate", (False, True), "", False),
+])
+def test_one_filament_per_plate_is_told_only_when_no_plate_changes_filament(way, swaps, error, told):
+    note = landing_note(way, *swaps, error=error)
+    assert note.startswith("The parts are on their own now.")
+    assert ("Slice each plate and print it with its filament." in note) is told
+
+
+@pytest.mark.parametrize("swaps", [(False, False), (False, True)])
+def test_parts_added_to_one_plate_are_not_spoken_of_as_several(swaps):
+    """Every color shares the plate there, so it changes filament even with no paint left."""
+    assert landing_note("plate", *swaps) == (
+        "The parts are on their own now. Slice this plate and check the filament changes before printing.")
+
+
+def fit_test_after(*messages: dict) -> dict:
+    """The fit test's button and note after a press and then ``messages`` from the plugin."""
+    html = PAGE.read_text("utf-8")
+    handlers = "\n".join(re.search(rf"^  {kind}\(m\) .*$", html, re.MULTILINE).group(0)
+                         for kind in ("fit_test_saved", "fit_test_error"))
+    functions = "\n".join(page_function(name) for name in ("writeFitTest", "fitSavedText", "drawFitTest"))
+    return json.loads(run_node(f"""
+        const S = {{}}, sent = [], nodes = {{"fit-test": {{}}, "fit-note": {{}}}};
+        const $ = id => nodes[id], post = m => sent.push(m), render = () => drawFitTest();
+        {functions}
+        const HANDLERS = {{ {handlers} }};
+        writeFitTest();
+        for (const m of {json.dumps(messages)}) {{ HANDLERS[m.type](m); render(); }}
+        process.stdout.write(JSON.stringify({{sent, button: nodes["fit-test"], note: nodes["fit-note"]}}));"""))
+
+
+def test_the_fit_test_button_waits_for_the_file():
+    pressed = fit_test_after()
+    assert pressed["sent"] == [{"type": "fit_test"}]
+    assert pressed["button"]["disabled"] is True and pressed["note"]["hidden"] is False
+
+
+def test_the_page_says_where_the_fit_test_is():
+    saved = fit_test_after({"type": "fit_test_saved", "file": "fit_2.3mf", "folder": "C:/out"})
+    assert saved["button"]["disabled"] is False
+    assert "fit_2.3mf" in saved["note"]["textContent"] and "C:/out" in saved["note"]["textContent"]
+    assert "fault" not in saved["note"]["className"]
+
+
+def test_a_fit_test_that_failed_can_be_tried_again():
+    failed = fit_test_after({"type": "fit_test_error", "message": "disk full"})
+    assert failed["button"]["disabled"] is False
+    assert failed["note"]["textContent"] == "disk full" and "fault" in failed["note"]["className"]
+
+
+def test_the_page_explains_the_fit_test():
+    html = PAGE.read_text("utf-8")
+    assert ("Use the filament and settings you plan to print with. Try each socket (S = Snug 0.10 mm, "
+            "N = Normal 0.15 mm, L = Loose 0.25 mm) and choose the fit you like. If you change the fit, "
+            "click Split again.") in html
+    assert ">Print a fit test</button>" in html
+
+
 @pytest.mark.parametrize("share, said", [(43.32, "43%"), (0.97, "under 1%"), (0.0, "under 1%"), (1.0, "1%")])
 def test_shares_are_whole_percents(share, said):
     assert call(("shareText",), f"shareText({share})") == said

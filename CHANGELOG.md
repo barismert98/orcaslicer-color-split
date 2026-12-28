@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.6.0 (2026-12-29)
+The fit test is new and in beta: it has not been printed yet, and the dowel numbers are still
+those of 1.4.0.
+
+- **Print a fit test (beta).** A button under the dowel setting writes
+  `color-split-dowel-fit-test.3mf` and opens its folder. It needs no split, and nothing is added
+  to your plate. The file holds two bars, one with its sockets on top and one with them on the
+  bed, and six dowels. Each socket is marked **S**, **N** or **L** (Snug 0.10 mm, Normal
+  0.15 mm, Loose 0.25 mm), and one, two or three notches in the side say the same. Print it
+  with the filament and settings you plan to use, pick the fit you like, and split again. Tell
+  us how it fits: the three values are not tuned on real prints yet.
+- **The tab says which plates change filament.** With "Open as a project", a plate whose parts
+  keep no paint prints with one spool. A plate with paint left on a part still changes
+  filament; the tab now names it ("Check plate 2 before printing") instead of promising one
+  filament on every plate. The note stays after the parts have landed.
+- **When the file does not open by itself**, the tab says how to open it the way you chose:
+  File → Open Project for the plates, or File → Import and "Import geometry only" for one
+  plate. It names the file that was really written and says whether its path was copied to the
+  clipboard.
+- After "Add to this plate", the tab speaks of one plate and its filament changes, not of
+  several plates.
+
 ## 1.5.0 (2026-12-25)
 Checked in OrcaSlicer 2.5.3; the dowel fit has not been tried in a real print, and its numbers
 are those of 1.4.0.
